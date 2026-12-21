@@ -30,6 +30,19 @@ pub const COLOR_KEYS: &[&str] = &[
     "danger",
 ];
 
+/// Official AeroFiles built-in theme name (embedded from `themes/aero/theme.toml`).
+pub const BUILTIN_AERO: &str = "Aero";
+const BUILTIN_AERO_TOML: &str = include_str!("../../../themes/aero/theme.toml");
+
+fn builtin_theme(name: &str) -> Option<Theme> {
+    if name == BUILTIN_AERO {
+        let parsed = parse(BUILTIN_AERO_TOML).ok()?;
+        Some(Theme { name: BUILTIN_AERO.to_string(), ..parsed })
+    } else {
+        None
+    }
+}
+
 const ICON_EXTS: &[&str] = &["png", "svg", "ico"];
 
 #[derive(Default, Debug)]
@@ -52,19 +65,22 @@ pub fn dir() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("themes"))
 }
 
-/// The theme folders there, by name.
+/// The theme folders there, by name (with the built-in Aero theme always listed first).
 pub fn list() -> Vec<String> {
-    let Some(d) = dir() else { return Vec::new() };
-    let mut v: Vec<String> = std::fs::read_dir(d)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        // (a store install unpacks into `.<id>.<pid>.install` first: one left by a crash is not a theme)
-        .filter(|n| !n.starts_with('.'))
-        .collect();
-    v.sort_by_key(|s| s.to_lowercase());
+    let mut v: Vec<String> = vec![BUILTIN_AERO.to_string()];
+    if let Some(d) = dir() {
+        let mut disk: Vec<String> = std::fs::read_dir(d)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .map(|e| e.file_name().to_string_lossy().into_owned())
+            // (a store install unpacks into `.<id>.<pid>.install` first: one left by a crash is not a theme)
+            .filter(|n| !n.starts_with('.') && n != BUILTIN_AERO)
+            .collect();
+        disk.sort_by_key(|s| s.to_lowercase());
+        v.extend(disk);
+    }
     v
 }
 
@@ -74,10 +90,14 @@ pub fn set(name: &str) {
     if now == name && !name.is_empty() {
         return;
     }
-    // a theme is a folder IN the themes folder: one name, no way out of it or onto another drive or server (a private security report:
-    // an imported settings file named "\\host\share" and the theme was read from there)
-    let one_name = !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != "..";
-    let theme = one_name.then(|| dir().map(|d| load(&d.join(name), name))).flatten().map(Arc::new);
+    let theme = if let Some(builtin) = builtin_theme(name) {
+        Some(Arc::new(builtin))
+    } else {
+        // a theme is a folder IN the themes folder: one name, no way out of it or onto another drive or server (a private security report:
+        // an imported settings file named "\\host\share" and the theme was read from there)
+        let one_name = !name.is_empty() && !name.contains(['/', '\\', ':']) && name != "." && name != "..";
+        one_name.then(|| dir().map(|d| load(&d.join(name), name))).flatten().map(Arc::new)
+    };
     if let Ok(mut c) = CURRENT.write() {
         *c = theme;
     }
@@ -350,5 +370,15 @@ accent = \"#4CC3FF\"
         assert_eq!(pick_icon(&icons, false, "txt", false), Some(PathBuf::from("x.svg")), "any other file");
         assert_eq!(pick_icon(&icons, false, "exe", true), None, "a program's own icon stays");
         assert_eq!(pick_icon(&icons, false, "lnk", true), Some(PathBuf::from("lnk.svg")), "unless its extension has a picture");
+    }
+
+    #[test]
+    fn builtin_aero_theme_has_dark_and_light_palettes() {
+        let t = builtin_theme(BUILTIN_AERO).expect("built-in Aero theme should parse");
+        assert_eq!(t.name, BUILTIN_AERO);
+        assert!(t.has_both_palettes());
+        assert_eq!(t.dark.len(), COLOR_KEYS.len());
+        assert_eq!(t.light.len(), COLOR_KEYS.len());
+        assert!(list().first().is_some_and(|n| n == BUILTIN_AERO));
     }
 }

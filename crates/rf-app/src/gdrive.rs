@@ -1,13 +1,11 @@
-//! Google Drive integration via `rclone` (no Google Drive for desktop or Google Cloud project required).
+//! AeroCloud: multi-cloud integration via `rclone` + `WinFsp` (Google Drive, Dropbox, MEGA, OneDrive, Nextcloud/WebDAV, SFTP).
 //!
 //! Provides:
-//! - Crisp official-style multi-color Google Drive triangle SVG icon for the sidebar and menus.
-//! - Detection of `rclone.exe` (PATH and WinGet install locations) and configured `type: "drive"` remotes.
-//! - Non-blocking launchers for:
-//!   - Installing `rclone` via `winget` (`Rclone.Rclone`)
-//!   - Browser OAuth login wizard (`rclone config create gdrive drive`)
-//!   - Mounting a configured remote onto a free drive letter (`G:`..`Z:`) via `rclone mount`
-//!   - Opening Google Drive in the default web browser
+//! - Crisp official-style multi-color Google Drive triangle SVG icon for the sidebar, Cloud page, and menus.
+//! - Detection of `rclone.exe` (PATH and WinGet install locations), `WinFsp`, and all configured `rclone` remotes.
+//! - Detection of currently mounted `FUSE-rclone` / `FUSE-*` Windows drive letters.
+//! - Per-remote silent Windows Startup auto-mount shortcuts (`AeroFiles-GoogleDrive.lnk` / `AeroFiles-Cloud-<name>.lnk`).
+//! - Non-blocking launchers for installing `rclone` / `WinFsp` via `winget`, browser OAuth wizards, mounting/unmounting, and web access.
 //!
 //! All process spawns run off the UI thread so the interface never stalls.
 
@@ -31,6 +29,73 @@ const GDRIVE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
   <path d="M59.8 53H27.5L13.75 76.8c1.35.8 2.9 1.2 4.5 1.2h50.8c1.6 0 3.15-.45 4.5-1.2z" fill="#2684FC"/>
   <path d="M73.4 26.5l-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#FFBA00"/>
 </svg>"##;
+
+/// A configured `rclone` remote entry.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CloudRemote {
+    pub name: String,
+    pub kind: String,
+}
+
+impl CloudRemote {
+    /// Human-readable provider label.
+    pub fn provider_label(&self) -> &'static str {
+        match self.kind.to_ascii_lowercase().as_str() {
+            "drive" => "Google Drive",
+            "dropbox" => "Dropbox",
+            "mega" => "MEGA",
+            "onedrive" => "OneDrive",
+            "webdav" => "Nextcloud / WebDAV",
+            "s3" => "Amazon S3",
+            "sftp" => "SFTP",
+            "box" => "Box",
+            _ => "Nube (rclone)",
+        }
+    }
+
+    /// Friendly volume label used when mounting as a Windows drive letter.
+    pub fn default_volname(&self) -> String {
+        match self.kind.to_ascii_lowercase().as_str() {
+            "drive" => {
+                if self.name.eq_ignore_ascii_case("gdrive") {
+                    "Google Drive".to_string()
+                } else {
+                    format!("Google Drive ({})", self.name)
+                }
+            }
+            "dropbox" | "mega" | "onedrive" | "box" => {
+                if self.name.eq_ignore_ascii_case(&self.kind) {
+                    self.provider_label().to_string()
+                } else {
+                    format!("{} ({})", self.provider_label(), self.name)
+                }
+            }
+            "webdav" => {
+                if self.name.eq_ignore_ascii_case("nextcloud") || self.name.eq_ignore_ascii_case("webdav") {
+                    "Nextcloud".to_string()
+                } else {
+                    self.name.clone()
+                }
+            }
+            _ => self.name.clone(),
+        }
+    }
+
+    /// Lucide icon for non-Google Drive cloud providers.
+    pub fn icon(&self) -> L {
+        match self.kind.to_ascii_lowercase().as_str() {
+            "sftp" => L::Server,
+            "s3" => L::Database,
+            "webdav" => L::Globe,
+            _ => L::Cloud,
+        }
+    }
+
+    /// True if this remote represents Google Drive.
+    pub fn is_google_drive(&self) -> bool {
+        self.kind.eq_ignore_ascii_case("drive")
+    }
+}
 
 /// Cached rendered Google Drive icon for sidebar rows (32 px for sharp HiDPI display).
 pub fn logo_image(height_px: u32) -> Option<Arc<RenderImage>> {
@@ -84,27 +149,60 @@ pub fn rclone_exe() -> Option<PathBuf> {
     None
 }
 
-/// Parse `rclone config dump` JSON and return all remote names whose type is `"drive"`.
-pub fn find_drive_remotes(config_json: &str) -> Vec<String> {
+/// Check whether `WinFsp` (required by `rclone mount` on Windows) is installed.
+pub fn winfsp_installed() -> bool {
+    #[cfg(windows)]
+    {
+        for p in [
+            r"C:\Program Files (x86)\WinFsp\bin\winfsp-x64.dll",
+            r"C:\Program Files\WinFsp\bin\winfsp-x64.dll",
+            r"C:\Program Files (x86)\WinFsp\bin\winfsp-x86.dll",
+        ] {
+            if Path::new(p).is_file() {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
+}
+
+/// Parse `rclone config dump` JSON and return all configured remotes sorted by name.
+pub fn parse_all_remotes(config_json: &str) -> Vec<CloudRemote> {
     let Ok(val) = serde_json::from_str::<serde_json::Value>(config_json) else {
         return Vec::new();
     };
     let Some(obj) = val.as_object() else {
         return Vec::new();
     };
-    let mut out: Vec<String> = obj
+    let mut out: Vec<CloudRemote> = obj
         .iter()
         .filter_map(|(name, cfg)| {
-            let ty = cfg.get("type")?.as_str()?;
-            ty.eq_ignore_ascii_case("drive").then(|| name.clone())
+            let kind = cfg.get("type")?.as_str()?.trim().to_ascii_lowercase();
+            if kind.is_empty() {
+                return None;
+            }
+            Some(CloudRemote { name: name.clone(), kind })
         })
         .collect();
-    out.sort();
+    out.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
     out
 }
 
-/// Query configured Google Drive remotes from `rclone` (blocking; call off the UI thread).
-pub fn list_drive_remotes() -> Vec<String> {
+/// Parse `rclone config dump` JSON and return all remote names whose type is `"drive"`.
+pub fn find_drive_remotes(config_json: &str) -> Vec<String> {
+    parse_all_remotes(config_json)
+        .into_iter()
+        .filter(|r| r.is_google_drive())
+        .map(|r| r.name)
+        .collect()
+}
+
+/// Query all configured `rclone` remotes (blocking; call off the UI thread).
+pub fn list_all_remotes() -> Vec<CloudRemote> {
     let Some(exe) = rclone_exe() else { return Vec::new() };
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["config", "dump"]);
@@ -118,7 +216,35 @@ pub fn list_drive_remotes() -> Vec<String> {
     if !out.status.success() {
         return Vec::new();
     }
-    find_drive_remotes(&String::from_utf8_lossy(&out.stdout))
+    parse_all_remotes(&String::from_utf8_lossy(&out.stdout))
+}
+
+/// Query configured Google Drive remotes from `rclone` (blocking; call off the UI thread).
+pub fn list_drive_remotes() -> Vec<String> {
+    list_all_remotes()
+        .into_iter()
+        .filter(|r| r.is_google_drive())
+        .map(|r| r.name)
+        .collect()
+}
+
+/// Return currently mounted `rclone` / FUSE virtual drives as `(letter, volume_label)`.
+pub fn mounted_rclone_drives() -> Vec<(char, String)> {
+    #[cfg(windows)]
+    {
+        rf_win::drives::list_drives()
+            .into_iter()
+            .filter(|d| {
+                let fs = d.fs.to_ascii_uppercase();
+                fs.starts_with("FUSE-RCLONE") || fs.starts_with("FUSE-")
+            })
+            .map(|d| (d.letter, d.label))
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
+    }
 }
 
 /// Pick the first free drive letter preferring `G:` (Google Drive's standard letter), then `H:`..`Z:`.
@@ -131,6 +257,80 @@ pub fn pick_free_drive_letter(used: &[char]) -> Option<char> {
 pub fn open_web() {
     std::thread::spawn(|| {
         let _ = rf_win::shell::open(Path::new(WEB_URL));
+    });
+}
+
+/// Sanitize a remote name into a safe filename token for Startup `.lnk` files.
+fn safe_remote_token(remote: &str) -> String {
+    let s: String = remote
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+        .collect();
+    if s.is_empty() { "remote".to_string() } else { s }
+}
+
+/// Path to the Windows Startup shortcut for auto-mounting `remote`.
+pub fn startup_shortcut_path(remote: &str) -> Option<PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    let dir = PathBuf::from(appdata).join(r"Microsoft\Windows\Start Menu\Programs\Startup");
+    if remote.eq_ignore_ascii_case("gdrive") {
+        let legacy = dir.join("AeroFiles-GoogleDrive.lnk");
+        if legacy.exists() {
+            return Some(legacy);
+        }
+        return Some(legacy);
+    }
+    Some(dir.join(format!("AeroFiles-Cloud-{}.lnk", safe_remote_token(remote))))
+}
+
+/// True if Windows Startup auto-mount is enabled for `remote`.
+pub fn is_autostart_enabled(remote: &str) -> bool {
+    startup_shortcut_path(remote).is_some_and(|p| p.is_file())
+}
+
+/// Enable or disable silent Windows Startup auto-mount for `remote`.
+pub fn set_autostart(remote: String, volname: String, enabled: bool) {
+    let Some(lnk_path) = startup_shortcut_path(&remote) else { return };
+    if !enabled {
+        let _ = std::fs::remove_file(lnk_path);
+        return;
+    }
+    let Some(exe) = rclone_exe() else { return };
+    std::thread::spawn(move || {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let used: Vec<char> = ('A'..='Z').filter(|&l| rf_win::drives::letter_present(l)).collect();
+            let letter = mounted_rclone_drives()
+                .into_iter()
+                .find(|(_, lbl)| lbl.eq_ignore_ascii_case(&volname))
+                .map(|(l, _)| l)
+                .or_else(|| pick_free_drive_letter(&used))
+                .unwrap_or('G');
+            let esc = |s: &str| s.replace('\'', "''");
+            let lnk_s = esc(&lnk_path.display().to_string());
+            let exe_s = esc(&exe.display().to_string());
+            let work_s = esc(&exe.parent().unwrap_or_else(|| Path::new(".")).display().to_string());
+            let arg_s = esc(&format!("mount {remote}: {letter}: --vfs-cache-mode writes --volname \"{volname}\" --no-console"));
+            let ps = format!(
+                "$ws = New-Object -ComObject WScript.Shell; \
+$sc = $ws.CreateShortcut('{lnk_s}'); \
+$sc.TargetPath = '{exe_s}'; \
+$sc.Arguments = '{arg_s}'; \
+$sc.WorkingDirectory = '{work_s}'; \
+$sc.WindowStyle = 7; \
+$sc.Save()"
+            );
+            let _ = std::process::Command::new("powershell.exe")
+                .args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", &ps])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = (lnk_path, exe, remote, volname);
+        }
     });
 }
 
@@ -148,41 +348,58 @@ fn run_in_powershell(script: &str) {
 #[cfg(not(windows))]
 fn run_in_powershell(_script: &str) {}
 
-/// Launch `winget` installation of `rclone` (and optionally WinFsp hint) in a visible console.
+/// Launch `winget` installation of `rclone` in a visible console.
 pub fn install_rclone() {
-    let script = "Write-Host 'Instalando rclone para AeroFiles Google Drive...' -ForegroundColor Cyan; \
+    let script = "Write-Host 'Instalando rclone para AeroCloud...' -ForegroundColor Cyan; \
 winget install --id Rclone.Rclone -e --accept-source-agreements --accept-package-agreements; \
 Write-Host ''; \
-Write-Host 'Para montar Google Drive como unidad (ej. G:), tambien se necesita WinFsp:' -ForegroundColor Yellow; \
+Write-Host 'Para montar nubes como unidades (ej. G:), tambien se necesita WinFsp:' -ForegroundColor Yellow; \
 Write-Host '  winget install --id WinFsp.WinFsp -e' -ForegroundColor Gray; \
-Write-Host 'Listo. Puedes cerrar esta ventana y usar Conectar Google Drive desde AeroFiles.' -ForegroundColor Green";
+Write-Host 'Listo. Puedes cerrar esta ventana y volver a AeroFiles.' -ForegroundColor Green";
     run_in_powershell(script);
 }
 
-/// Start the `rclone` OAuth browser login wizard to create a `gdrive` remote without Google Cloud Console.
-pub fn connect_wizard() {
+/// Launch `winget` installation of `WinFsp` in a visible console.
+pub fn install_winfsp() {
+    let script = "Write-Host 'Instalando WinFsp para AeroCloud...' -ForegroundColor Cyan; \
+winget install --id WinFsp.WinFsp -e --accept-source-agreements --accept-package-agreements; \
+Write-Host ''; \
+Write-Host 'Listo. Puedes cerrar esta ventana, pulsar Actualizar en AeroFiles y montar tus nubes.' -ForegroundColor Green";
+    run_in_powershell(script);
+}
+
+/// Start an interactive `rclone config create` wizard for any supported cloud provider.
+pub fn connect_provider_wizard(provider_type: &str, default_name: &str, display_name: &str) {
     let Some(exe) = rclone_exe() else {
         install_rclone();
         return;
     };
     let exe_str = exe.display().to_string().replace('\'', "''");
+    let safe_name = safe_remote_token(default_name);
+    let safe_type = safe_remote_token(provider_type);
+    let display_esc = display_name.replace('\'', "''");
     let script = format!(
-        "Write-Host 'Conectando tu cuenta de Google Drive con rclone...' -ForegroundColor Cyan; \
-Write-Host 'Se abrira tu navegador para autorizar el acceso.' -ForegroundColor Gray; \
-& '{exe_str}' config create gdrive drive; \
+        "Write-Host 'Conectando {display_esc} con rclone...' -ForegroundColor Cyan; \
+Write-Host 'Sigue los pasos en esta ventana (y en tu navegador si se abre).' -ForegroundColor Gray; \
+& '{exe_str}' config create {safe_name} {safe_type}; \
 Write-Host ''; \
-Write-Host 'Si ya autorizaste en el navegador, puedes cerrar esta ventana y volver a AeroFiles.' -ForegroundColor Green"
+Write-Host 'Listo. Cierra esta ventana y pulsa Actualizar estado en AeroFiles -> Nube.' -ForegroundColor Green"
     );
     run_in_powershell(&script);
 }
 
-/// Mount `remote` on a free drive letter (prefers `G:`) in the background using `rclone mount`.
-pub fn mount_remote(remote: String) {
+/// Start the `rclone` OAuth browser login wizard to create a `gdrive` remote.
+pub fn connect_wizard() {
+    connect_provider_wizard("drive", "gdrive", "Google Drive");
+}
+
+/// Mount `remote` on a free drive letter (prefers `G:`) with a custom volume label.
+pub fn mount_remote_with_label(remote: String, volname: String) {
     let Some(exe) = rclone_exe() else { return };
     std::thread::spawn(move || {
         let used: Vec<char> = ('A'..='Z').filter(|&l| rf_win::drives::letter_present(l)).collect();
         let Some(letter) = pick_free_drive_letter(&used) else {
-            log::warn!("gdrive: no free drive letter available");
+            log::warn!("aerocloud: no free drive letter available");
             return;
         };
         let mut cmd = std::process::Command::new(exe);
@@ -193,7 +410,7 @@ pub fn mount_remote(remote: String) {
             "--vfs-cache-mode",
             "writes",
             "--volname",
-            "Google Drive",
+            &volname,
             "--no-console",
         ]);
         #[cfg(windows)]
@@ -203,7 +420,29 @@ pub fn mount_remote(remote: String) {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
         if let Err(e) = cmd.spawn() {
-            log::warn!("gdrive mount failed: {e:#}");
+            log::warn!("aerocloud mount failed for {remote}: {e:#}");
+        }
+    });
+}
+
+/// Mount `remote` using `"Google Drive"` as the default volume label (keeps sidebar compatibility).
+pub fn mount_remote(remote: String) {
+    mount_remote_with_label(remote, "Google Drive".to_string());
+}
+
+/// Silently mount every configured `rclone` remote that is not already mounted.
+pub fn mount_all_configured() {
+    std::thread::spawn(|| {
+        let Some(_) = rclone_exe() else { return };
+        let mounted = mounted_rclone_drives();
+        let remotes = list_all_remotes();
+        for r in remotes {
+            let label = r.default_volname();
+            let already = mounted.iter().any(|(_, m)| m.eq_ignore_ascii_case(&label));
+            if !already {
+                mount_remote_with_label(r.name, label);
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
         }
     });
 }
@@ -224,6 +463,11 @@ pub fn show_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
                 "Abrir Google Drive en la web",
                 MenuIcon::Lucide(L::Globe),
                 |_, _| open_web(),
+            ));
+            items.push(Item::action(
+                "Abrir gestor AeroCloud…",
+                MenuIcon::Lucide(L::Cloud),
+                |w, cx| w.dispatch_action(Box::new(crate::actions::OpenCloudSettings), cx),
             ));
             items.push(Item::Separator);
             if !has_rclone {
@@ -256,7 +500,7 @@ pub fn show_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// Stop running `rclone mount` processes so the mounted Google Drive letter disconnects cleanly.
+/// Stop running `rclone mount` processes so mounted cloud letters disconnect cleanly.
 pub fn unmount_rclone() {
     #[cfg(windows)]
     std::thread::spawn(|| {
@@ -278,7 +522,12 @@ pub fn context_items() -> Vec<Item> {
             |_, _| open_web(),
         ),
         Item::action(
-            "Desmontar Google Drive (rclone)",
+            "Abrir gestor AeroCloud…",
+            MenuIcon::Lucide(L::Cloud),
+            |w, cx| w.dispatch_action(Box::new(crate::actions::OpenCloudSettings), cx),
+        ),
+        Item::action(
+            "Desmontar nubes (rclone)",
             MenuIcon::Lucide(L::Unplug),
             |_, _| unmount_rclone(),
         ),
@@ -300,7 +549,10 @@ pub fn context_items() -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
-    use super::{find_drive_remotes, is_gdrive_entry, logo_image, pick_free_drive_letter};
+    use super::{
+        find_drive_remotes, is_gdrive_entry, logo_image, parse_all_remotes, pick_free_drive_letter, safe_remote_token,
+        startup_shortcut_path,
+    };
     use std::path::Path;
 
     #[test]
@@ -314,6 +566,37 @@ mod tests {
         assert_eq!(find_drive_remotes(json), vec!["gdrive".to_string(), "work_drive".to_string()]);
         assert!(find_drive_remotes("not json").is_empty());
         assert!(find_drive_remotes("{}").is_empty());
+    }
+
+    #[test]
+    fn parses_all_remotes_with_provider_labels() {
+        let json = r#"{
+            "gdrive": { "type": "drive" },
+            "dbx": { "type": "dropbox" },
+            "mega_backup": { "type": "mega" },
+            "nc": { "type": "webdav" },
+            "nas": { "type": "sftp" }
+        }"#;
+        let all = parse_all_remotes(json);
+        assert_eq!(all.len(), 5);
+        assert_eq!(all[0].name, "dbx");
+        assert_eq!(all[0].provider_label(), "Dropbox");
+        assert_eq!(all[1].default_volname(), "Google Drive");
+        assert_eq!(all[2].provider_label(), "MEGA");
+        assert_eq!(all[3].provider_label(), "SFTP");
+        assert_eq!(all[4].provider_label(), "Nextcloud / WebDAV");
+    }
+
+    #[test]
+    fn sanitizes_remote_names_for_startup_shortcuts() {
+        assert_eq!(safe_remote_token("my drive/1:test"), "my_drive_1_test");
+        assert_eq!(safe_remote_token(""), "remote");
+        if let Some(p) = startup_shortcut_path("gdrive") {
+            assert!(p.ends_with("AeroFiles-GoogleDrive.lnk"));
+        }
+        if let Some(p) = startup_shortcut_path("work-box") {
+            assert!(p.ends_with("AeroFiles-Cloud-work-box.lnk"));
+        }
     }
 
     #[test]

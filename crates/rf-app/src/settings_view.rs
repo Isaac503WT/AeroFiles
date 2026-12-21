@@ -37,6 +37,7 @@ pub enum Page {
     Layout,
     Files,
     FileTypes,
+    Cloud,
     Actions,
     Tags,
     Look,
@@ -49,7 +50,7 @@ pub enum Page {
     About,
 }
 
-const PAGES: [(Page, L, &str); 17] = [
+const PAGES: [(Page, L, &str); 18] = [
     (Page::General, L::Settings, "Genel"),
     (Page::Appearance, L::Palette, "Görünüm"),
     (Page::Dock, L::PanelBottom, "Dock"),
@@ -57,6 +58,7 @@ const PAGES: [(Page, L, &str); 17] = [
     (Page::Layout, L::LayoutGrid, "Sayfa düzeni"),
     (Page::Files, L::Folder, "Dosyalar ve klasörler"),
     (Page::FileTypes, L::FileType, "Dosya türleri"),
+    (Page::Cloud, L::Cloud, "Bulut"),
     (Page::Actions, L::Keyboard, "Eylemler"),
     (Page::Tags, L::Tag, "Etiketler"),
     (Page::Look, L::Eye, "DirectLook"),
@@ -565,6 +567,7 @@ fn build_page(page: Page, p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyEle
         Page::Layout => layout(p, s, cx),
         Page::Files => files(p, s, cx),
         Page::FileTypes => crate::open_rules_page::page(p, s),
+        Page::Cloud => crate::cloud_page::page(p, cx),
         Page::Actions => actions(p, s, cx),
         Page::Tags => tags(p, cx),
         Page::Look => look(p, s, cx),
@@ -595,6 +598,7 @@ pub fn page_from_arg(name: &str) -> Page {
         "general" => Page::General,
         "appearance" => Page::Appearance,
         "dock" => Page::Dock,
+        "cloud" => Page::Cloud,
         "filetypes" => Page::FileTypes,
         "hypersearch" => Page::Search,
         "advanced" => Page::Advanced,
@@ -4117,10 +4121,12 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .chain(themes.iter().cloned())
                 .map(|name| {
                     let label = if name.is_empty() { none.clone() } else { name.clone() };
-                    Choice::new(label, name == cur_theme, move |_, cx| {
+                    let is_aero = name == crate::themes::BUILTIN_AERO;
+                    let choice = Choice::new(label, name == cur_theme, move |_, cx| {
                         let n = name.clone();
                         crate::theme_bundle::select(n, cx)
-                    })
+                    });
+                    if is_aero { choice.featured("AeroFiles") } else { choice }
                 })
                 .collect()
         }),

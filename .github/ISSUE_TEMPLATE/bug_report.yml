@@ -1,39 +1,39 @@
 name: Bug report
-description: Something doesn't work or looks wrong
+description: Algo no funciona o se ve mal en AeroFiles
 labels: [bug]
 body:
   - type: markdown
     attributes:
-      value: Thanks for taking the time! A screenshot and the steps to make it happen help the most.
+      value: "¡Gracias por reportar! Una captura y los pasos para reproducirlo ayudan mucho."
   - type: textarea
     id: what
     attributes:
-      label: What happened?
-      description: What did you expect, and what did rustyfiles do instead?
+      label: "¿Qué ocurrió?"
+      description: "¿Qué esperabas que pasara y qué hizo AeroFiles?"
     validations:
       required: true
   - type: textarea
     id: steps
     attributes:
-      label: Steps to reproduce
+      label: Pasos para reproducir
       placeholder: |
-        1. Open a folder with …
-        2. Press …
+        1. Abrir una carpeta con …
+        2. Pulsar …
         3. …
   - type: input
     id: version
     attributes:
-      label: rustyfiles version
-      description: Settings → About shows it (for example "0.3.2 · 3fb55fc").
+      label: Versión de AeroFiles
+      description: "Configuración → Acerca de."
     validations:
       required: true
   - type: input
     id: windows
     attributes:
-      label: Windows version
+      label: Versión de Windows
       placeholder: Windows 11 24H2
   - type: textarea
     id: log
     attributes:
-      label: Log or screenshot
-      description: Settings → About → "Open log and settings folder" has the log. Paste the relevant lines or attach a screenshot.
+      label: Log o captura
+      description: "Configuración → Acerca de → Abrir carpeta de logs y configuración."

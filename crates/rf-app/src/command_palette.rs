@@ -151,6 +151,8 @@ fn commands() -> Vec<Cmd> {
         cmd!("Gönder (push)", "", L::ArrowUp, GitPush),
         cmd!("Eşitle", "", L::RefreshCw, GitSync),
         cmd!("Uzak depodan getir (fetch)", "", L::CloudDownload, GitFetch),
+        cmd!("AeroCloud: gestionar nubes…", "", L::Cloud, OpenCloudSettings),
+        cmd!("AeroCloud: montar todas las nubes", "", L::HardDrive, MountAllClouds),
     ]
 }
 

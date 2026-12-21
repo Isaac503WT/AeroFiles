@@ -156,6 +156,8 @@ gpui_kit::actions!(
         GitPush,
         GitSync,
         GitFetch,
+        OpenCloudSettings,
+        MountAllClouds,
     ]
 );
 

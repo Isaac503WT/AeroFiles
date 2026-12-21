@@ -12210,6 +12210,13 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SearchTabs, window, cx| this.toggle_palette(crate::command_palette::PaletteMode::Tabs, window, cx)))
             .on_action(cx.listener(|this, _: &QuickJump, window, cx| this.toggle_quick_jump(window, cx)))
             .on_action(cx.listener(|this, _: &GoSettings, window, cx| this.navigate(Location::Settings, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenCloudSettings, window, cx| {
+                crate::settings_view::open_place(crate::settings_nav::Place::sub(crate::settings_nav::Sub::Cloud), cx);
+                this.navigate(Location::Settings, window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &MountAllClouds, _, _| {
+                crate::gdrive::mount_all_configured();
+            }))
             .on_action(cx.listener(|this, _: &GoRecycleBin, window, cx| this.navigate(Location::RecycleBin, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| {
                 let r = !this.tabs[this.active].right_active;

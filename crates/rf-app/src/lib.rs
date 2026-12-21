@@ -85,6 +85,7 @@ mod liquid;
 mod layout_panel;
 mod git_ui;
 mod gdrive;
+mod cloud_page;
 mod prompt;
 mod text_menu;
 mod hover_tip;

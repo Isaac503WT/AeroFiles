@@ -18,6 +18,7 @@ pub enum Cat {
     Appearance,
     Tabs,
     Files,
+    Cloud,
     ContextMenu,
     Input,
     Search,
@@ -53,6 +54,7 @@ pub enum Sub {
     Tags,
     Aliases,
     FileTypes,
+    Cloud,
     ContextMenu,
     Shortcuts,
     Scrolling,
@@ -80,11 +82,12 @@ pub enum Sub {
 }
 
 /// The categories, in the order of the list: icon and name.
-pub const CATS: [(Cat, L, &str); 12] = [
+pub const CATS: [(Cat, L, &str); 13] = [
     (Cat::General, L::Settings, "Genel"),
     (Cat::Appearance, L::Palette, "Görünüm"),
     (Cat::Tabs, L::PanelTop, "Sekmeler"),
     (Cat::Files, L::Folder, "Dosyalar"),
+    (Cat::Cloud, L::Cloud, "Bulut"),
     (Cat::ContextMenu, L::Menu, "Sağ tık menüsü"),
     (Cat::Input, L::Keyboard, "Klavye ve fare"),
     (Cat::Search, L::Search, "Arama"),
@@ -124,7 +127,7 @@ const fn s(sub: Sub, cat: Cat, icon: L, name: &'static str, blurb: &'static str,
 }
 
 /// Every sub-page, in the order of its category's cards.
-pub static SUBS: [SubInfo; 47] = [
+pub static SUBS: [SubInfo; 48] = [
     s(Sub::GeneralLanguage, Cat::General, L::Languages, "Dil ve bölge", "Arayüzün dili, tarih ve boyut biçimi", true),
     s(Sub::GeneralStartup, Cat::General, L::Power, "Başlangıç", "Açılışta ne açılır, Windows ile başlatma, arka planda çalışma", true),
     s(Sub::GeneralOps, Cat::General, L::ListChecks, "İşlemler ve bildirimler", "Kopyalama ilerlemesi, bitince bildirim ve ses", true),
@@ -148,6 +151,7 @@ pub static SUBS: [SubInfo; 47] = [
     s(Sub::Tags, Cat::Files, L::Tag, "Etiketler", "Etiketlerin adları ve renkleri", true),
     s(Sub::Aliases, Cat::Files, L::Bookmark, "Takma adlar", "Klasörlere kısa adlar", true),
     s(Sub::FileTypes, Cat::Files, L::FileType, "Dosya türleri", "Hangi dosyanın hangi programla açılacağı", true),
+    s(Sub::Cloud, Cat::Cloud, L::Cloud, "Bulut", "AeroCloud multi-nube con rclone y WinFsp", true),
     s(Sub::ContextMenu, Cat::ContextMenu, L::Menu, "Sağ tık menüsü", "Menüdeki komutlar ve menünün davranışı", true),
     s(Sub::Shortcuts, Cat::Input, L::Keyboard, "Kısayollar", "Klavye kısayolları, komut paleti", true),
     s(Sub::Scrolling, Cat::Input, L::Mouse, "Kaydırma ve fare", "Akıcı kaydırma", true),
@@ -253,6 +257,7 @@ pub fn from_old(page: Page) -> Place {
         Page::Layout => Sub::FilesLayout,
         Page::Files => Sub::FilesView,
         Page::FileTypes => Sub::FileTypes,
+        Page::Cloud => Sub::Cloud,
         Page::Actions => Sub::Shortcuts,
         Page::Tags => Sub::Tags,
         Page::Look => Sub::LookWindow,
@@ -280,6 +285,7 @@ pub fn place_from_arg(name: &str) -> Place {
         "general" => Place::cat(Cat::General),
         "appearance" => Place::cat(Cat::Appearance),
         "dock" => Place::sub(Sub::DockGeneral),
+        "cloud" => Place::sub(Sub::Cloud),
         "filetypes" => Place::sub(Sub::FileTypes),
         "hypersearch" => Place::sub(Sub::HyperSearch),
         "advanced" => Place::cat(Cat::Advanced),
@@ -299,6 +305,7 @@ pub fn arg_of_cat(cat: Cat) -> &'static str {
         Cat::Appearance => "appearance",
         Cat::Tabs => "tabs",
         Cat::Files => "files",
+        Cat::Cloud => "cloud",
         Cat::ContextMenu => "contextmenu",
         Cat::Input => "input",
         Cat::Search => "search",
@@ -336,6 +343,7 @@ pub fn arg_of(sub: Sub) -> &'static str {
         Sub::Tags => "tags",
         Sub::Aliases => "aliases",
         Sub::FileTypes => "filetypes",
+        Sub::Cloud => "cloud",
         Sub::ContextMenu => "contextmenu",
         Sub::Shortcuts => "shortcuts",
         Sub::Scrolling => "scrolling",

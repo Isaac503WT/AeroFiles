@@ -122,6 +122,10 @@ pub fn is_google_drive_mount(d: &Drive) -> bool {
     cfg!(windows) && matches_google_drive_mount(d.kind, d.external, &d.fs, &d.label)
 }
 
+fn matches_rclone_mount(kind: DriveKind, external: bool, fs: &str, label: &str) -> bool {
+    kind == DriveKind::Fixed && !external && fs.to_ascii_uppercase().starts_with("FUSE-") && !label.trim().is_empty()
+}
+
 fn matches_google_drive_mount(kind: DriveKind, external: bool, fs: &str, label: &str) -> bool {
     // Recognize both Google Drive for desktop (`FAT32`) and `rclone mount` (`FUSE-rclone` / `FUSE-*`).
     let is_virtual_fs = fs.eq_ignore_ascii_case("FAT32") || fs.to_ascii_uppercase().starts_with("FUSE-");
@@ -130,13 +134,17 @@ fn matches_google_drive_mount(kind: DriveKind, external: bool, fs: &str, label: 
 
 #[cfg(test)]
 mod google_drive_mount_tests {
-    use super::{DriveKind, matches_google_drive_mount};
+    use super::{DriveKind, matches_google_drive_mount, matches_rclone_mount};
 
     #[test]
     fn recognizes_the_google_mount_without_a_drive_letter() {
         assert!(matches_google_drive_mount(DriveKind::Fixed, false, "FAT32", "Google Drive"));
         assert!(matches_google_drive_mount(DriveKind::Fixed, false, "fat32", " Google Drive "));
         assert!(matches_google_drive_mount(DriveKind::Fixed, false, "FUSE-rclone", "Google Drive"));
+        assert!(matches_rclone_mount(DriveKind::Fixed, false, "FUSE-rclone", "Dropbox"));
+        assert!(matches_rclone_mount(DriveKind::Fixed, false, "FUSE-rclone", "Google Drive"));
+        assert!(!matches_rclone_mount(DriveKind::Fixed, false, "NTFS", "DATA"));
+        assert!(!matches_rclone_mount(DriveKind::Fixed, false, "FUSE-rclone", "  "));
     }
 
     #[test]
@@ -634,6 +642,14 @@ fn load_cloud_and_wsl() -> Vec<Pinned> {
     let present: Vec<char> = ('A'..='Z').filter(|&l| !network.contains(&l) && rf_win::drives::letter_present(l)).collect();
     for path in google_drive_candidates(&present, dirs::home_dir().as_deref(), installed) {
         add("Google Drive".into(), path, L::Cloud, None);
+    }
+    // Any mounted rclone / FUSE virtual volume (Google Drive, Dropbox, MEGA, Nextcloud, SFTP...) appears under Cloud.
+    #[cfg(windows)]
+    for d in rf_win::drives::list_drives() {
+        if matches_rclone_mount(d.kind, d.external, &d.fs, &d.label) {
+            let label = d.label.trim().to_string();
+            add(label, d.root, L::Cloud, None);
+        }
     }
     // every other sync root Windows knows (issue 141: Proton Drive, pCloud, Nextcloud, Box, MEGA ...), as Explorer lists them; one
     // that is already in the list above (OneDrive) stays as it is. Each with its navigation-pane item's picture, as in Explorer.

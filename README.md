@@ -28,6 +28,12 @@ https://github.com/user-attachments/assets/ba93c133-8a62-4665-9f90-3c3d57115a57
 | **Paleta de comandos y acciones Git** | **Configuración limpia estilo *Files*** |
 | <img src="docs/showcase/command-palette-git.png" alt="Paleta de comandos con acciones Git integradas" width="100%"> | <img src="docs/showcase/settings-clean.png" alt="Configuración limpia estilo Files con modo experimental oculto" width="100%"> |
 
+<p align="center">
+  <img src="docs/showcase/aerocloud-theme.png" alt="AeroCloud multi-nube con tema oficial Aero Midnight" width="96%">
+  <br>
+  <sub><b>AeroCloud Multi-Nube + Tema oficial integrado <i>Aero Midnight</i></b></sub>
+</p>
+
 ---
 
 ## Características principales
@@ -35,7 +41,9 @@ https://github.com/user-attachments/assets/ba93c133-8a62-4665-9f90-3c3d57115a57
 - **Velocidad y bajo consumo:** Renderizado por GPU con **GPUI** e I/O completamente asíncrono. Las operaciones pesadas (listado, miniaturas, copias, búsquedas y menú contextual) nunca bloquean la interfaz.
 - **Configuración limpia estilo *Files* (`Ctrl+,`):** Oculta por defecto las páginas experimentales/extras (*Dock*, *Escritorio*, *HyperMouse*, *Complementos*, *Ferry*, *Organizador*, *Estacional* y *Test de velocidad*). Puedes mostrarlas u ocultarlas en cualquier momento con el botón inferior **"Ver experimentales"**.
 - **Inicio (`Home`) limpio y colapsable:** Sin banners promocionales ni tarjetas invasivas. Cada sección (*Acceso rápido*, *Unidades*, *Dispositivos*, *Red*, *Etiquetas*, *Recientes*) es plegable (`▾` / `▸`), muestra su contador y recuerda su estado.
-- **Integración con Google Drive (`rclone` + `WinFsp`):** Entrada dedicada en la barra lateral con el icono oficial de Google Drive, indicador `rclone`, menú contextual y montaje transparente como unidad de Windows (sin necesitar la app oficial de escritorio).
+- **AeroCloud — Gestor Multi-Nube nativo (`rclone` + `WinFsp`):** Página dedicada **Nube** (`Ctrl+,` → *Nube* o `--settings=cloud`) con estado en vivo de `rclone` y `WinFsp`, montaje/desmontaje en un clic, auto-montar al iniciar Windows por remoto y conexión rápida para **Google Drive** (con su icono oficial de 4 colores), **Dropbox**, **MEGA**, **OneDrive (rclone)**, **Nextcloud / WebDAV** y **SFTP**.
+- **Tema oficial integrado `"Aero"` (*Aero Midnight* / *Aero Ice*):** Paletas oscura y clara propias de AeroFiles integradas directamente en el binario (`themes/aero/theme.toml`), listas para elegir desde *Configuración → Apariencia → Tema*.
+- **CI y Releases Portables propios en GitHub Actions:** Workflows limpios en `.github/workflows/` para compilar, probar y empaquetar automáticamente **`AeroFiles-Portable-x64.zip`** en cada tag `v*`.
 - **Productividad moderna:**
   - Pestañas arrastrables y sesiones guardadas (`Ctrl+T`, `Ctrl+W`, `Ctrl+Shift+T`).
   - Panel doble y comparación de carpetas (`Ctrl+Shift+D`, `Shift+F2`).

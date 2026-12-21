@@ -14,7 +14,7 @@ This file is automatically loaded by `CLAUDE.md` (`@AGENTS.md`) and compatible c
 - **One-step rebuild & deploy script:** `D:\Explorador Rust\actualizar-portable.ps1` (supports `-Release` for LTO and `-NoLaunch`)
 - **Design/UX reference (READ-ONLY):** `D:\Explorador Rust\Files` (`files-community/Files`, C#/WinUI 3 — `LICENSE-MIT` / `LICENSE-MPL`). **Never copy code from `Files`;** use it only for UX/layout inspiration and implement cleanly in Rust.
 
-> **Do NOT** run `git fetch/rebase` against `gelenmedya/rustyfiles` or push to `origin` unless the user explicitly asks. `origin` still points upstream until the user configures their own GitHub repository.
+> **`origin`** points to `https://github.com/Isaac503WT/AeroFiles.git` (`custom-files-ux` → `main`). **`upstream`** points to `https://github.com/gelenmedya/rustyfiles.git`. Do NOT fetch/rebase from `upstream` unless the user explicitly asks.
 
 ## 2. What AeroFiles Already Changed (Do Not Undo)
 
@@ -44,10 +44,17 @@ Keep these invariants intact when making changes:
    - `clone_dialog` expands `owner/repo` shorthand to `https://github.com/owner/repo.git` and automatically navigates into the cloned folder.
 7. **Default File Manager recognition (`default_fm_undo.rs`, `default_fm.rs`, `neighbours.rs`, `app_icon.rs`):**
    - `is_our_command()` matches both `aerofiles` and `rustyfiles` (case-insensitive).
-8. **Google Drive via `rclone` (`crates/rf-app/src/gdrive.rs`, `brand.rs`, `workspace.rs`):**
-   - Sidebar **Cloud** section always shows **Google Drive** with its official 4-color SVG logo (reusing `brand::render_svg_image`).
-   - Detects `rclone.exe` (PATH / WinGet) and configured `type: "drive"` remotes; offers web link, `winget` install, browser OAuth (`rclone config create gdrive drive`), background `rclone mount` onto a free drive letter (`G:`..`Z:`), and one-click unmount (`unmount_rclone`).
-   - `places::is_google_drive_mount` recognizes both `FAT32` (Drive for desktop) and `FUSE-*` (`rclone mount` / WinFsp) with label `"Google Drive"`. `indexer.rs` already treats non-NTFS/ReFS fixed volumes (`FUSE-rclone`) as cloud drives (no recursive USN indexing).
+8. **AeroCloud Multi-Cloud via `rclone` + `WinFsp` (`crates/rf-app/src/gdrive.rs`, `cloud_page.rs`, `places.rs`, `brand.rs`, `workspace.rs`):**
+   - Sidebar **Cloud** section shows **Google Drive** with its official 4-color SVG logo (reusing `brand::render_svg_image`) plus any mounted `FUSE-*` (`rclone mount`) virtual volume (`places::matches_rclone_mount`).
+   - Dedicated Settings category **`Cat::Cloud`** / **`Sub::Cloud`** / **`Page::Cloud`** (`--settings=cloud`, visible in clean mode) shows live `rclone` & `WinFsp` status badges, connected remotes with Mount/Unmount and per-remote Windows Startup auto-mount toggle (`AeroFiles-GoogleDrive.lnk` / `AeroFiles-Cloud-<name>.lnk`), and 6 one-click provider cards (Google Drive, Dropbox, MEGA, OneDrive, Nextcloud/WebDAV, SFTP).
+   - Command Palette actions: `OpenCloudSettings`, `MountAllClouds`.
+9. **Official built-in `"Aero"` theme (`themes/aero/theme.toml`, `crates/rf-app/src/themes.rs`, `settings_view.rs`):**
+   - Embedded directly in the binary via `include_str!("../../../themes/aero/theme.toml")` with full `[dark]` (**Aero Midnight**) and `[light]` (**Aero Ice**) palettes. Always listed first and featured as `"AeroFiles"` in the Theme selector.
+10. **Clean repository identity (`.github/`):**
+   - Removed upstream `FUNDING.yml` and legacy workflows (`badges`, `cache`, `fuzz`, `moderate`, `sign-test`, `virustotal`); `CODEOWNERS` points to `@Isaac503WT`.
+   - `ci.yml` runs Windows build + focused unit tests (`rf-i18n`, `rf-win`, `rf-app` including `themes::tests`, `gdrive::tests`, `places::google_drive_mount_tests`, `settings_nav::tests`, `settings_reset::tests`).
+   - `release.yml` builds and publishes **`AeroFiles-Portable-x64.zip`** on `v*` tags / manual dispatch.
+   - `settings_reset.rs` keeps `home_folded` and `show_experimental_settings` registered in `FIELD_NAMES` and `FIELDS_ON` so `every_field_is_on_a_page_or_kept_or_named` stays green.
 
 > **Maintenance rule:** Whenever a major feature or architectural change lands, update this `AGENTS.md` in the same session so future agents (OpenCode, Claude, Antigravity, Codex) always have an accurate map.
 
