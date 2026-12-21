@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/rf-app/assets/rustyfiles.png" alt="AeroFiles" width="112" height="112">
+  <img src="docs/showcase/hero.png" alt="AeroFiles — Explorador de archivos ultrarrápido para Windows" width="100%">
 </p>
 
 <h1 align="center">AeroFiles</h1>
@@ -10,11 +10,22 @@
 
 ---
 
+## Vista previa
+
+| Inicio limpio y Google Drive | Panel doble |
+| :---: | :---: |
+| <img src="docs/showcase/home-clean.png" alt="Inicio limpio y colapsable con Google Drive en la barra lateral" width="100%"> | <img src="docs/showcase/dual-pane.png" alt="Panel doble lado a lado con Ctrl+Shift+D" width="100%"> |
+| **Paleta de comandos y acciones Git** | **Configuración limpia estilo *Files*** |
+| <img src="docs/showcase/command-palette-git.png" alt="Paleta de comandos con acciones Git integradas" width="100%"> | <img src="docs/showcase/settings-clean.png" alt="Configuración limpia estilo Files con modo experimental oculto" width="100%"> |
+
+---
+
 ## Características principales
 
 - **Velocidad y bajo consumo:** Renderizado por GPU con **GPUI** e I/O completamente asíncrono. Las operaciones pesadas (listado, miniaturas, copias, búsquedas y menú contextual) nunca bloquean la interfaz.
 - **Configuración limpia estilo *Files* (`Ctrl+,`):** Oculta por defecto las páginas experimentales/extras (*Dock*, *Escritorio*, *HyperMouse*, *Complementos*, *Ferry*, *Organizador*, *Estacional* y *Test de velocidad*). Puedes mostrarlas u ocultarlas en cualquier momento con el botón inferior **"Ver experimentales"**.
 - **Inicio (`Home`) limpio y colapsable:** Sin banners promocionales ni tarjetas invasivas. Cada sección (*Acceso rápido*, *Unidades*, *Dispositivos*, *Red*, *Etiquetas*, *Recientes*) es plegable (`▾` / `▸`), muestra su contador y recuerda su estado.
+- **Integración con Google Drive (`rclone` + `WinFsp`):** Entrada dedicada en la barra lateral con el icono oficial de Google Drive, indicador `rclone`, menú contextual y montaje transparente como unidad de Windows (sin necesitar la app oficial de escritorio).
 - **Productividad moderna:**
   - Pestañas arrastrables y sesiones guardadas (`Ctrl+T`, `Ctrl+W`, `Ctrl+Shift+T`).
   - Panel doble y comparación de carpetas (`Ctrl+Shift+D`, `Shift+F2`).
