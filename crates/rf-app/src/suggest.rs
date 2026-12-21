@@ -438,7 +438,14 @@ pub fn quick_setup_shown(cx: &App) -> bool {
 fn shown_items(s: &Settings, n: &Now) -> Vec<Item> {
     // running in the background is on by default: its row is shown only while it is off, or it would be turned off by people who
     // take a switch that is on already for one they do not need (the user, 2026-12-11)
-    ITEMS.into_iter().filter(|i| i.offered(n) && !(*i == Item::Background && s.run_in_background)).collect()
+    ITEMS
+        .into_iter()
+        .filter(|i| {
+            i.offered(n)
+                && !(*i == Item::Background && s.run_in_background)
+                && (s.show_experimental_settings || !matches!(i, Item::Dock | Item::Glass))
+        })
+        .collect()
 }
 
 /// Quick setup, at the top of Home: what makes the most of rustyfiles, each a click away; closed with its ✕.

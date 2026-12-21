@@ -1570,7 +1570,7 @@ pub fn main() {
             if !background_start && !no_window {
                 crate::i18n::set(settings::Settings::load().language);
                 rf_win::single_instance::notice(
-                    "rustyfiles",
+                    "AeroFiles",
                     t!("rustyfiles zaten yönetici olarak çalışıyor ve normal açılan bir rustyfiles ona ulaşamıyor. O pencereyi kullanın ya da onu kapatıp rustyfiles'ı yeniden açın."),
                 );
             }

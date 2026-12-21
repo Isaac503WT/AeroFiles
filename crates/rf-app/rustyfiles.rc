@@ -15,13 +15,13 @@ BEGIN
   BEGIN
     BLOCK "041F04B0"
     BEGIN
-      VALUE "FileDescription", "rustyfiles"
-      VALUE "CompanyName", "Gelen Medya"
-      VALUE "ProductName", "rustyfiles"
-      VALUE "FileVersion", "0.1.0"
-      VALUE "ProductVersion", "0.1.0"
-      VALUE "OriginalFilename", "rustyfiles.exe"
-      VALUE "InternalName", "rustyfiles"
+      VALUE "FileDescription", "AeroFiles"
+      VALUE "CompanyName", "AeroFiles"
+      VALUE "ProductName", "AeroFiles"
+      VALUE "FileVersion", "1.3.2"
+      VALUE "ProductVersion", "1.3.2"
+      VALUE "OriginalFilename", "AeroFiles.exe"
+      VALUE "InternalName", "AeroFiles"
     END
   END
   BLOCK "VarFileInfo"

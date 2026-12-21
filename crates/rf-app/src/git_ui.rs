@@ -171,25 +171,57 @@ pub fn init_repo(view: View, dir: PathBuf, cx: &mut App) {
     );
 }
 
-/// "Clone repository…": asks for the address, clones into a new folder inside `dir`.
+/// Expands a compact GitHub `owner/repo` shorthand into `https://github.com/owner/repo.git`, leaving full URLs and local paths as-is.
+pub fn normalize_clone_url(input: &str) -> String {
+    let s = input.trim();
+    if s.is_empty()
+        || s.contains("://")
+        || s.starts_with("git@")
+        || s.starts_with('/')
+        || s.starts_with('\\')
+        || s.starts_with('.')
+        || s.contains(':')
+        || s.contains('\\')
+        || s.chars().any(char::is_whitespace)
+    {
+        return s.to_string();
+    }
+    let mut parts = s.split('/');
+    if let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) {
+        let repo = repo.strip_suffix(".git").unwrap_or(repo);
+        if !owner.is_empty() && !repo.is_empty() {
+            return format!("https://github.com/{owner}/{repo}.git");
+        }
+    }
+    s.to_string()
+}
+
+/// "Clone repository…": asks for the address (or `owner/repo`), clones into a new folder inside `dir`, and navigates into it (Files-style).
 pub fn clone_dialog(view: View, dir: PathBuf, window: &mut Window, cx: &mut App) {
     let go = Button::new(t!("Klonla"), Kind::Primary, move |url, _, cx| {
-        let url = url.unwrap_or_default().trim().to_string();
+        let url = normalize_clone_url(url.as_deref().unwrap_or_default());
         if url.is_empty() {
             return Err(t!("Depo adresini girin").into());
         }
         let (dir, view) = (dir.clone(), view.clone());
         let title = format!("{} {}", t!("Klonlanıyor:"), url.rsplit('/').next().unwrap_or(&url).trim_end_matches(".git"));
+        let cloned_dest: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>> = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let cloned_out = cloned_dest.clone();
         crate::status_center::start_with(
             cx,
             title,
             move |t| {
-                git::clone(&url, &dir, &mut |line: &str| (t.on_progress)(0, 0, Some(line.to_string())))?;
+                let dest = git::clone(&url, &dir, &mut |line: &str| (t.on_progress)(0, 0, Some(line.to_string())))?;
+                *cloned_out.lock().unwrap_or_else(|e| e.into_inner()) = Some(dest);
                 Ok(true)
             },
             Some(Box::new(move |_, cx| {
+                let dest = cloned_dest.lock().unwrap_or_else(|e| e.into_inner()).take();
                 if let Some(v) = view.upgrade() {
-                    v.update(cx, |v, cx| v.refresh(cx));
+                    v.update(cx, |v, cx| match dest {
+                        Some(p) if p.is_dir() => v.navigate(rf_core::Location::Path(p), cx),
+                        _ => v.refresh(cx),
+                    });
                 }
             })),
         );
@@ -198,11 +230,36 @@ pub fn clone_dialog(view: View, dir: PathBuf, window: &mut Window, cx: &mut App)
     prompt::show(
         t!("Depoyu klonla"),
         Some(t!("Depo bu klasörün içinde yeni bir klasöre klonlanır.").to_string()),
-        Some((String::new(), "https://github.com/kullanici/depo.git".to_string())),
+        Some((String::new(), "https://github.com/owner/repo.git  |  owner/repo".to_string())),
         vec![go, Button::cancel()],
         window,
         cx,
     );
+}
+
+/// Direct Command Palette / keyboard shortcut entrypoints for Git operations on `root`.
+pub fn commit_action(view: View, root: PathBuf, window: &mut Window, cx: &mut App) {
+    commit_dialog(view, root, window, cx);
+}
+
+pub fn new_branch_action(view: View, root: PathBuf, window: &mut Window, cx: &mut App) {
+    new_branch_dialog(view, root, window, cx);
+}
+
+pub fn pull_action(view: View, root: PathBuf, cx: &mut App) {
+    run_op(cx, format!("{}: {}", crate::i18n::t("Çekiliyor"), repo_name(&root)), root, git::pull, view);
+}
+
+pub fn push_action(view: View, root: PathBuf, cx: &mut App) {
+    run_op(cx, format!("{}: {}", crate::i18n::t("Gönderiliyor"), repo_name(&root)), root, git::push, view);
+}
+
+pub fn sync_action(view: View, root: PathBuf, cx: &mut App) {
+    run_op(cx, format!("{}: {}", crate::i18n::t("Eşitleniyor"), repo_name(&root)), root, git::sync, view);
+}
+
+pub fn fetch_action(view: View, root: PathBuf, cx: &mut App) {
+    run_op(cx, format!("{}: {}", crate::i18n::t("Getiriliyor"), repo_name(&root)), root, git::fetch, view);
 }
 
 /// Branch list (local, then remote) with "New branch…"; picking one switches to it.
@@ -391,4 +448,29 @@ fn new_branch_dialog(view: View, root: PathBuf, window: &mut Window, cx: &mut Ap
         window,
         cx,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::normalize_clone_url;
+
+    #[test]
+    fn shorthand_owner_repo_expands_to_github_https_and_full_urls_stay() {
+        assert_eq!(normalize_clone_url("files-community/Files"), "https://github.com/files-community/Files.git");
+        assert_eq!(normalize_clone_url("  gelenmedya/rustyfiles.git  "), "https://github.com/gelenmedya/rustyfiles.git");
+        assert_eq!(normalize_clone_url("https://gitlab.com/org/project.git"), "https://gitlab.com/org/project.git");
+        assert_eq!(normalize_clone_url("git@github.com:org/project.git"), "git@github.com:org/project.git");
+        assert_eq!(normalize_clone_url(r"D:\Repos\local"), r"D:\Repos\local");
+        assert_eq!(normalize_clone_url("./relative/repo"), "./relative/repo");
+        assert_eq!(normalize_clone_url(""), "");
+    }
+
+    #[test]
+    fn home_section_fold_key_toggles_cleanly() {
+        let mut folded = Vec::new();
+        assert!(crate::settings::toggle_folded_key(&mut folded, "recent"));
+        assert_eq!(folded, vec!["recent".to_string()]);
+        assert!(!crate::settings::toggle_folded_key(&mut folded, "recent"));
+        assert!(folded.is_empty());
+    }
 }

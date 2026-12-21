@@ -148,6 +148,14 @@ gpui_kit::actions!(
         SortSizeLargestFirst,
         SortSizeSmallestFirst,
         ToggleFilter,
+        GitClone,
+        GitInit,
+        GitCommit,
+        GitNewBranch,
+        GitPull,
+        GitPush,
+        GitSync,
+        GitFetch,
     ]
 );
 

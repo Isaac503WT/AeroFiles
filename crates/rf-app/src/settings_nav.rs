@@ -191,9 +191,34 @@ pub fn on_this_system(sub: Sub) -> bool {
     !(cfg!(target_os = "linux") && matches!(sub, Sub::DockGeneral | Sub::DockLeft | Sub::DockMiddle | Sub::DockRight | Sub::Desktop))
 }
 
+/// Whether a sub-page holds experimental or optional extras outside a focused File Explorer (Files-style clean mode).
+pub fn is_experimental(sub: Sub) -> bool {
+    matches!(
+        sub,
+        Sub::GeneralSeasonal
+            | Sub::HyperMouse
+            | Sub::DockGeneral
+            | Sub::DockLeft
+            | Sub::DockMiddle
+            | Sub::DockRight
+            | Sub::Desktop
+            | Sub::Addons
+            | Sub::Ferry
+            | Sub::Organizer
+            | Sub::Speed
+    )
+}
+
 /// A category's sub-pages that are ready, in order.
 pub fn subs(cat: Cat) -> Vec<&'static SubInfo> {
     SUBS.iter().filter(|i| i.cat == cat && i.ready && on_this_system(i.sub)).collect()
+}
+
+/// A category's sub-pages visible for the current Settings mode (`show_experimental`: false hides extras outside core explorer).
+pub fn subs_for_mode(cat: Cat, show_experimental: bool) -> Vec<&'static SubInfo> {
+    SUBS.iter()
+        .filter(|i| i.cat == cat && i.ready && on_this_system(i.sub) && (show_experimental || !is_experimental(i.sub)))
+        .collect()
 }
 
 /// Where Settings stands: a category, and in it a sub-page or (`None`) the category's list of cards.
@@ -407,5 +432,27 @@ mod tests {
             let old = from_old(page);
             assert!(subs(old.cat).iter().any(|i| Some(i.sub) == old.sub));
         }
+    }
+
+    #[test]
+    fn clean_mode_hides_experimental_extras_but_keeps_core_pages() {
+        // Core explorer pages stay visible when experimental options are hidden.
+        let general = subs_for_mode(Cat::General, false);
+        assert!(general.iter().any(|i| i.sub == Sub::GeneralLanguage));
+        assert!(!general.iter().any(|i| i.sub == Sub::GeneralSeasonal));
+
+        let input = subs_for_mode(Cat::Input, false);
+        assert!(input.iter().any(|i| i.sub == Sub::Shortcuts));
+        assert!(!input.iter().any(|i| i.sub == Sub::HyperMouse));
+
+        // Windows integration stays visible under Shell even without Dock/Desktop.
+        let shell = subs_for_mode(Cat::Shell, false);
+        assert!(shell.iter().any(|i| i.sub == Sub::Integration));
+        assert!(!shell.iter().any(|i| i.sub == Sub::DockGeneral));
+        assert!(!shell.iter().any(|i| i.sub == Sub::Desktop));
+
+        // Add-ons category is completely hidden in clean mode and shown when enabled.
+        assert!(subs_for_mode(Cat::Addons, false).is_empty());
+        assert!(!subs_for_mode(Cat::Addons, true).is_empty());
     }
 }

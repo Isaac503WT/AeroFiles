@@ -2378,6 +2378,11 @@ pub struct Settings {
     pub hd_downloads: String,
     /// Files from a trusted device are taken without asking, into the folder above (on).
     pub ferry_auto_accept_trusted: bool,
+    /// Show experimental/extra settings (Dock, Desktop, HyperMouse, Seasonal, Add-ons, Ferry, Organizer, Speed test).
+    /// Off by default for a clean, focused Files-style Settings sidebar.
+    pub show_experimental_settings: bool,
+    /// Collapsed widget sections on Home (`quick`, `drives`, `devices`, `network`, `tags`, `recent`), Files-style.
+    pub home_folded: Vec<String>,
 }
 
 /// Settings -> General: closing the window's only tab.
@@ -2504,7 +2509,7 @@ impl Default for Settings {
             show_perf_info: false,
             notify_long_ops: true,
             sound_long_ops: false,
-            auto_update: true,
+            auto_update: false,
             beta_updates: UpdateChannel::Stable,
             dismissed_update: None,
             first_start_ms: 0,
@@ -2894,11 +2899,24 @@ impl Default for Settings {
             ferry_inbox: String::new(),
             hd_downloads: String::new(),
             ferry_auto_accept_trusted: true,
+            show_experimental_settings: false,
+            home_folded: Vec::new(),
         }
     }
 }
 
 impl Global for Settings {}
+
+/// Toggles `key` in a folded-sections list (`home_folded` / `sidebar_folded`). Returns `true` when `key` is now folded.
+pub fn toggle_folded_key(list: &mut Vec<String>, key: &str) -> bool {
+    if let Some(pos) = list.iter().position(|k| k == key) {
+        list.remove(pos);
+        false
+    } else {
+        list.push(key.to_string());
+        true
+    }
+}
 
 /// The HyperGlass defaults in the order frost, tint, refraction, saturation, surface. The first four are the engine's own defaults
 /// (`LookParams::DEFAULT`, a test keeps them equal); the surface default is the wash the app shipped with over glass.
@@ -4356,10 +4374,10 @@ pub fn local_data_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = rf_win::portable::data_dir() {
         return Some(d);
     }
-    dirs::data_local_dir().map(|d| d.join("rustyfiles"))
+    dirs::data_local_dir().map(|d| d.join("AeroFiles"))
 }
 
-/// `%APPDATA%\rustyfiles`, or `RUSTYFILES_CONFIG_DIR` when set (portable use, tests).
+/// `%APPDATA%\AeroFiles`, or `RUSTYFILES_CONFIG_DIR` when set (portable use, tests).
 pub fn app_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = std::env::var_os("RUSTYFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
         return Some(std::path::PathBuf::from(d));
@@ -4368,7 +4386,7 @@ pub fn app_dir() -> Option<std::path::PathBuf> {
     if let Some(d) = rf_win::portable::data_dir() {
         return Some(d);
     }
-    dirs::config_dir().map(|d| d.join("rustyfiles"))
+    dirs::config_dir().map(|d| d.join("AeroFiles"))
 }
 
 /// Arguments typed as one text, as the list a program gets (the toolbar commands' reading). An empty list for a text Windows cannot read.

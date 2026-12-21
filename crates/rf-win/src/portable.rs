@@ -102,6 +102,12 @@ pub fn data_dir() -> Option<PathBuf> {
     static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
     DIR.get_or_init(|| {
         let exe = std::env::current_exe().ok()?;
+        // Single-folder AeroFiles portable layout: `<dir>\AeroFiles.exe` + `<dir>\.aerofiles-portable` -> `<dir>\data`.
+        if let Some(flat_root) = exe.parent().filter(|d| d.join(".aerofiles-portable").is_file()) {
+            let dir = flat_root.join("data");
+            let _ = std::fs::create_dir_all(&dir);
+            return Some(dir);
+        }
         let dir = data_dir_for(&exe, &|p| p.is_file())?;
         if !dir.join("settings.toml").exists() {
             if let Some(root) = dir.parent() {

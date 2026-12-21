@@ -14,7 +14,8 @@ const DISPATCH_ARG: &str = "--directlook";
 
 fn main() -> ExitCode {
     let Ok(me) = std::env::current_exe() else { return ExitCode::FAILURE };
-    let app = me.with_file_name("rustyfiles.exe");
+    let aero = me.with_file_name("AeroFiles.exe");
+    let app = if aero.exists() { aero } else { me.with_file_name("rustyfiles.exe") };
     if !app.exists() {
         return ExitCode::FAILURE;
     }

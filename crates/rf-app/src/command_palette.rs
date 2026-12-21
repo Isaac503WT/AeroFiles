@@ -143,6 +143,14 @@ fn commands() -> Vec<Cmd> {
         cmd!("Birlikte aç…", "", L::AppWindow, OpenWith),
         cmd!("Özellikler", "Alt+Enter", L::Info, Properties),
         cmd!("Sağ tık menüsü", "Shift+F10", L::Menu, ShowContextMenu),
+        cmd!("Depoyu klonla…", "", L::GitFork, GitClone),
+        cmd!("Git deposu başlat", "", L::GitBranchPlus, GitInit),
+        cmd!("Değişiklikleri kaydet (commit)…", "", L::GitCommitHorizontal, GitCommit),
+        cmd!("Yeni dal oluştur…", "", L::GitBranchPlus, GitNewBranch),
+        cmd!("Çek (pull)", "", L::ArrowDown, GitPull),
+        cmd!("Gönder (push)", "", L::ArrowUp, GitPush),
+        cmd!("Eşitle", "", L::RefreshCw, GitSync),
+        cmd!("Uzak depodan getir (fetch)", "", L::CloudDownload, GitFetch),
     ]
 }
 

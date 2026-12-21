@@ -11015,11 +11015,18 @@ impl FolderView {
         let sidebar_windows_icons = cx.global::<crate::settings::Settings>().sidebar_windows_icons;
         let devices = places.devices.clone();
         let network = places.network.clone();
-        let (hidden, cleared, removed) = {
+        let (hidden, folded, show_exp, cleared, removed) = {
             let s = cx.global::<crate::settings::Settings>();
-            (s.home_hidden.clone(), s.recent_cleared_ms, s.recent_removed.clone())
+            (
+                s.home_hidden.clone(),
+                s.home_folded.clone(),
+                s.show_experimental_settings,
+                s.recent_cleared_ms,
+                s.recent_removed.clone(),
+            )
         };
         let shown = |k: &str| !hidden.iter().any(|h| h == k);
+        let is_folded = |k: &str| folded.iter().any(|f| f == k);
         let hidden_recent = cx.global::<crate::settings::Settings>().recent_hidden.clone();
         // "Clear" (cleared) and an item taken off on its own (removed, issue 2360) both only hide here until the item is used
         // again: nothing of Windows' own recent items is touched.
@@ -11070,7 +11077,26 @@ impl FolderView {
                 .cursor_pointer()
                 .hover(|s| s.bg(p.tile_hover))
         };
-        let section = |title: &'static str| div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title);
+        let fold_header = |key: &'static str, title: &'static str, count: Option<usize>, folded_now: bool| {
+            h_flex()
+                .id(SharedString::from(format!("home-sec-{key}")))
+                .gap_1p5()
+                .px_1p5()
+                .py_0p5()
+                .ml(px(-6.))
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .cursor_pointer()
+                .hover(|s| s.bg(p.hover))
+                .child(Icon::new(if folded_now { L::ChevronRight } else { L::ChevronDown }).size(px(14.)).text_color(p.text_secondary))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(title))
+                .when_some(count, |d, n| d.child(div().text_xs().text_color(p.text_tertiary).child(format!("{n}"))))
+                .on_click(move |_, _, cx| {
+                    crate::settings::update(cx, |s| {
+                        crate::settings::toggle_folded_key(&mut s.home_folded, key);
+                    });
+                })
+        };
         let freedesktop = matches!(crate::settings::icon_theme(), crate::settings::IconThemePref::Freedesktop);
         let pack = crate::settings::icon_theme_pack();
         // All pack work is queued on the image cache; the first paint uses the Lucide fallback.
@@ -11126,7 +11152,9 @@ impl FolderView {
         let avail = f32::from(self.content_width) - 48.; // p_6 on both sides
         // the tiles a click selects, in the order they are drawn, for the arrow keys (issue 2072)
         let mut nav: Vec<HomeGroup> = Vec::new();
-        if shown("quick") {
+        let pinned_count = pinned.len();
+        let quick_folded = is_folded("quick");
+        if shown("quick") && !quick_folded {
             nav.push(HomeGroup { cols: tile_cols(avail, 140., 220., 12.) as usize, items: pinned.iter().map(|f| (f.path.clone(), true)).collect(), names: pinned.iter().map(crate::places::pin_title).collect(), kind: 0 });
         }
         let mut pinned_grid = div().grid().grid_cols(tile_cols(avail, 140., 220., 12.)).gap_3();
@@ -11378,6 +11406,12 @@ impl FolderView {
                 if cards.is_empty() || !shown(key) {
                     continue;
                 }
+                let sec_folded = is_folded(key);
+                let count = cards.len();
+                if sec_folded {
+                    drive_sections.push(v_flex().gap_2().child(fold_header(key, title, Some(count), true)).into_any_element());
+                    continue;
+                }
                 if drives_list {
                     // one column, so the arrow keys go up and down the rows
                     nav.push(HomeGroup { cols: 1, items: roots, names, kind: drive_kind(key) });
@@ -11398,17 +11432,19 @@ impl FolderView {
                         .child(head(t!("Dosya sistemi"), DL_FS, false).pl_2());
                     // (as wide as its columns: the header's line stopped nowhere on a wide window)
                     let table_w = DL_NAME + DL_BAR + 2. * DL_SIZE + DL_FS + 24. + 5. * 12. + 16.;
-                    drive_sections.push(v_flex().gap_2().child(section(title)).child(v_flex().max_w(px(table_w)).gap_0p5().child(header).children(cards)).into_any_element());
+                    drive_sections.push(v_flex().gap_2().child(fold_header(key, title, Some(count), false)).child(v_flex().max_w(px(table_w)).gap_0p5().child(header).children(cards)).into_any_element());
                     continue;
                 }
                 nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: roots, names, kind: drive_kind(key) });
                 drive_sections.push(
-                    v_flex().gap_4().child(section(title)).child(div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3().children(cards)).into_any_element(),
+                    v_flex().gap_4().child(fold_header(key, title, Some(count), false)).child(div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3().children(cards)).into_any_element(),
                 );
             }
         }
 
         // phones and cameras (not drives): none connected = no group at all
+        let devices_count = devices.len();
+        let devices_folded = is_folded("devices");
         let has_devices = !devices.is_empty();
         let mut device_grid = div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3();
         for (i, d) in devices.into_iter().enumerate() {
@@ -11427,6 +11463,8 @@ impl FolderView {
         }
 
         let mut tag_grid = div().grid().grid_cols(tile_cols(avail, 140., 220., 12.)).gap_3();
+        let tags_count = tags.len();
+        let tags_folded = is_folded("tags");
         let has_tags = !tags.is_empty() && shown("tags");
         for (id, name, color, count) in tags {
             tag_grid = tag_grid.child(
@@ -11444,8 +11482,10 @@ impl FolderView {
         }
 
         let mut network_grid = div().grid().grid_cols(tile_cols(avail, 240., 340., 12.)).gap_3();
+        let network_count = network.len();
+        let network_folded = is_folded("network");
         let has_network = !network.is_empty() && shown("network");
-        if has_network {
+        if has_network && !network_folded {
             nav.push(HomeGroup { cols: tile_cols(avail, 240., 340., 12.) as usize, items: network.iter().map(|(_, t)| (t.clone(), true)).collect(), names: network.iter().map(|(n, _)| n.clone()).collect(), kind: 4 });
         }
         for (i, (name, target)) in network.into_iter().enumerate() {
@@ -11470,6 +11510,8 @@ impl FolderView {
             );
         }
 
+        let recent_count = recent.len();
+        let recent_folded = is_folded("recent");
         let has_any_recent = !all_recent.is_empty() && shown("recent");
         let has_recent = !recent.is_empty() && shown("recent");
         // an empty list because Windows keeps none: said, with where to switch it on (issue 259)
@@ -11477,7 +11519,7 @@ impl FolderView {
         // the list has items, the two filters hid them all: said, so the filters stay and can be cleared
         let recent_filtered_out = has_any_recent && recent.is_empty();
         let has_devices = has_devices && shown("devices");
-        if has_recent {
+        if has_recent && !recent_folded {
             nav.push(HomeGroup { cols: 1, items: recent.iter().map(|r| (r.target.clone(), r.is_dir)).collect(), names: recent.iter().map(|r| r.name.clone()).collect(), kind: 5 });
         }
         self.home_groups = nav;
@@ -11856,19 +11898,39 @@ impl FolderView {
                 v_flex()
                     .p_6()
                     .gap_4()
-                    // what makes the most of rustyfiles, until closed (suggest.rs)
-                    .when(crate::suggest::quick_setup_shown(cx), |d| d.child(crate::suggest::quick_setup(p, avail, cx)).child(div().h_2()))
-                    .when(shown("quick"), |d| d.child(section(t!("Hızlı Erişim"))).child(pinned_grid).child(div().h_2()))
+                    // what makes the most of rustyfiles, shown only when experimental/extra UI is enabled
+                    .when(show_exp && crate::suggest::quick_setup_shown(cx), |d| d.child(crate::suggest::quick_setup(p, avail, cx)).child(div().h_2()))
+                    .when(shown("quick"), |d| {
+                        d.child(fold_header("quick", t!("Hızlı Erişim"), Some(pinned_count), quick_folded))
+                            .when(!quick_folded, |d| d.child(pinned_grid))
+                            .child(div().h_2())
+                    })
                     .children(drive_sections)
-                    .when(has_devices, |d| d.child(div().h_2()).child(section(t!("Cihazlar"))).child(device_grid))
-                    .when(has_network, |d| d.child(div().h_2()).child(section(t!("Ağ konumları"))).child(network_grid))
-                    .when(has_tags, |d| d.child(div().h_2()).child(section(t!("Etiketler"))).child(tag_grid))
+                    .when(has_devices, |d| {
+                        d.child(div().h_2())
+                            .child(fold_header("devices", t!("Cihazlar"), Some(devices_count), devices_folded))
+                            .when(!devices_folded, |d| d.child(device_grid))
+                    })
+                    .when(has_network, |d| {
+                        d.child(div().h_2())
+                            .child(fold_header("network", t!("Ağ konumları"), Some(network_count), network_folded))
+                            .when(!network_folded, |d| d.child(network_grid))
+                    })
+                    .when(has_tags, |d| {
+                        d.child(div().h_2())
+                            .child(fold_header("tags", t!("Etiketler"), Some(tags_count), tags_folded))
+                            .when(!tags_folded, |d| d.child(tag_grid))
+                    })
                     .when(recent_off_note, |d| {
-                        d.child(div().h_2()).child(section(t!("Son kullanılanlar"))).child(
-                            div().max_w(px(900.)).text_sm().text_color(p.text_secondary).child(t!(
-                                "Windows son açılan öğeleri tutmuyor. Burada görmek için Windows Ayarları › Kişiselleştirme › Başlat'ta \"Son açılan öğeleri Başlat'ta, Atlama Listelerinde ve Dosya Gezgini'nde göster\" seçeneğini açın."
-                            )),
-                        )
+                        d.child(div().h_2())
+                            .child(fold_header("recent", t!("Son kullanılanlar"), None, recent_folded))
+                            .when(!recent_folded, |d| {
+                                d.child(
+                                    div().max_w(px(900.)).text_sm().text_color(p.text_secondary).child(t!(
+                                        "Windows son açılan öğeleri tutmuyor. Burada görmek için Windows Ayarları › Kişiselleştirme › Başlat'ta \"Son açılan öğeleri Başlat'ta, Atlama Listelerinde ve Dosya Gezgini'nde göster\" seçeneğini açın."
+                                    )),
+                                )
+                            })
                     })
                     .when(has_any_recent, |d| {
                         d.child(div().h_2())
@@ -11880,11 +11942,10 @@ impl FolderView {
                                         .flex_wrap()
                                         .gap_3()
                                         .items_center()
-                                        .child(section(t!("Son kullanılanlar")))
-                                        .child(when_chips)
-                                        .child(size_chips),
+                                        .child(fold_header("recent", t!("Son kullanılanlar"), Some(recent_count), recent_folded))
+                                        .when(!recent_folded, |d| d.child(when_chips).child(size_chips)),
                                 )
-                                .child(
+                                .when(!recent_folded, |d| d.child(
                                     div()
                                         .id("recent-clear")
                                         .flex_shrink_0()
@@ -11908,9 +11969,9 @@ impl FolderView {
                                             this.recent_selected.clear();
                                             cx.notify();
                                         })),
-                                ),
+                                )),
                             )
-                            .when(!self.recent_selected.is_empty(), |d| {
+                            .when(!recent_folded && !self.recent_selected.is_empty(), |d| {
                                 d.child(
                                     h_flex().max_w(px(900.)).gap_3().items_center()
                                         .child(
@@ -11960,11 +12021,11 @@ impl FolderView {
                                         ),
                                 )
                             })
-                            .child(recent_header)
-                            .when(recent_filtered_out, |d| {
+                            .when(!recent_folded, |d| d.child(recent_header))
+                            .when(!recent_folded && recent_filtered_out, |d| {
                                 d.child(div().max_w(px(900.)).text_sm().text_color(p.text_secondary).child(t!("Filtreye uyan öğe yok.")))
                             })
-                            .when(has_recent, |d| d.child(recent_list))
+                            .when(!recent_folded && has_recent, |d| d.child(recent_list))
                     }),
             ),
         )

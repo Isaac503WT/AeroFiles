@@ -11473,7 +11473,8 @@ impl Render for Workspace {
             .flatten();
         let status = self.render_statusbar(&p, strip_bar_w, cx);
         let picker_footer = self.picker.clone().map(|pk| crate::picker::footer(self, &pk, &p, window, cx));
-        let star_strip = (self.picker.is_none() && crate::installer::star_due(cx.global::<crate::settings::Settings>())).then(|| {
+        let show_promo_strips = cx.global::<crate::settings::Settings>().show_experimental_settings;
+        let star_strip = (self.picker.is_none() && show_promo_strips && crate::installer::star_due(cx.global::<crate::settings::Settings>())).then(|| {
             let action = |id: &'static str, label: &'static str, star: bool| {
                 div()
                     .id(id)
@@ -11512,6 +11513,9 @@ impl Render for Workspace {
         // (something rustyfiles turned on by itself is said first, once, in place of a tip: notices.rs)
         let tip_strip = if self.picker.is_none() {
             crate::notices::strip(&p, cx).or_else(|| {
+                if !show_promo_strips {
+                    return None;
+                }
                 let busy = self.ops.read(cx).running() > 0;
                 crate::suggest::strip(&p, busy, cx)
             })
@@ -11519,7 +11523,7 @@ impl Render for Workspace {
             None
         };
         // now and then, a note from the author; its message changes each time it is answered
-        let donate_strip = (self.picker.is_none() && crate::installer::donate_due(cx.global::<crate::settings::Settings>())).then(|| {
+        let donate_strip = (self.picker.is_none() && show_promo_strips && crate::installer::donate_due(cx.global::<crate::settings::Settings>())).then(|| {
             let s = cx.global::<crate::settings::Settings>();
             let all = crate::donate::messages(s.starts);
             let message = all[s.donate_seen as usize % all.len()].clone();
@@ -11565,7 +11569,7 @@ impl Render for Workspace {
         });
         // Taskbar title follows the active folder. With a plain hyphen, as Windows' own titles have ("Downloads - File Explorer");
         // the em dash was the odd one out on the taskbar and in Alt+Tab (discussion 861).
-        let title = format!("{} - rustyfiles", self.active_tab().read(cx).title(cx));
+        let title = format!("{} - AeroFiles", self.active_tab().read(cx).title(cx));
         if title != self.last_title {
             window.set_window_title(&title);
             self.last_title = title;
@@ -12168,6 +12172,77 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &OpenTerminal, _, cx| {
                 if let Some(dir) = this.active_tab().read(cx).location().path().map(Path::to_path_buf) {
                     crate::ctx_menu::open_terminal(dir);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitClone, window, cx| {
+                let tab = this.active_tab().clone();
+                let dir = tab.read(cx).location().path().map(Path::to_path_buf).or_else(dirs::home_dir);
+                if let Some(dir) = dir {
+                    crate::git_ui::clone_dialog(tab.downgrade(), dir, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitInit, _, cx| {
+                let tab = this.active_tab().clone();
+                let (dir, already_git) = {
+                    let v = tab.read(cx);
+                    (v.location().path().map(Path::to_path_buf), v.git.is_some())
+                };
+                if let Some(dir) = dir.filter(|_| !already_git) {
+                    crate::git_ui::init_repo(tab.downgrade(), dir, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitCommit, window, cx| {
+                let tab = this.active_tab().clone();
+                let root = tab.read(cx).git.as_ref().map(|g| g.root.clone()).or_else(|| {
+                    tab.read(cx).location().path().and_then(rf_win::git::repo_root)
+                });
+                if let Some(root) = root {
+                    crate::git_ui::commit_action(tab.downgrade(), root, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitNewBranch, window, cx| {
+                let tab = this.active_tab().clone();
+                let root = tab.read(cx).git.as_ref().map(|g| g.root.clone()).or_else(|| {
+                    tab.read(cx).location().path().and_then(rf_win::git::repo_root)
+                });
+                if let Some(root) = root {
+                    crate::git_ui::new_branch_action(tab.downgrade(), root, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitPull, _, cx| {
+                let tab = this.active_tab().clone();
+                let root = tab.read(cx).git.as_ref().map(|g| g.root.clone()).or_else(|| {
+                    tab.read(cx).location().path().and_then(rf_win::git::repo_root)
+                });
+                if let Some(root) = root {
+                    crate::git_ui::pull_action(tab.downgrade(), root, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitPush, _, cx| {
+                let tab = this.active_tab().clone();
+                let root = tab.read(cx).git.as_ref().map(|g| g.root.clone()).or_else(|| {
+                    tab.read(cx).location().path().and_then(rf_win::git::repo_root)
+                });
+                if let Some(root) = root {
+                    crate::git_ui::push_action(tab.downgrade(), root, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitSync, _, cx| {
+                let tab = this.active_tab().clone();
+                let root = tab.read(cx).git.as_ref().map(|g| g.root.clone()).or_else(|| {
+                    tab.read(cx).location().path().and_then(rf_win::git::repo_root)
+                });
+                if let Some(root) = root {
+                    crate::git_ui::sync_action(tab.downgrade(), root, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &GitFetch, _, cx| {
+                let tab = this.active_tab().clone();
+                let root = tab.read(cx).git.as_ref().map(|g| g.root.clone()).or_else(|| {
+                    tab.read(cx).location().path().and_then(rf_win::git::repo_root)
+                });
+                if let Some(root) = root {
+                    crate::git_ui::fetch_action(tab.downgrade(), root, cx);
                 }
             }))
             .relative()

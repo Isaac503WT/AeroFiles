@@ -1297,8 +1297,14 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     // reports the row's place on every paint instead. The page is only built for the active tab; the workspace names the one pane that
     // owns the lens and takes the lens out when no pane does.
     let lens = lens_owner && crate::glass::shown(crate::look::window::hwnd_of(window));
-    // (a category with no sub-page ready yet is not listed: the pages are moved into their places one by one)
-    for (i, (cat, icon, label)) in nav::CATS.iter().copied().filter(|c| !nav::subs(c.0).is_empty()).enumerate() {
+    let show_exp = s.show_experimental_settings;
+    // (a category with no sub-page ready yet is not listed; experimental extras are hidden unless enabled or currently open)
+    for (i, (cat, icon, label)) in nav::CATS
+        .iter()
+        .copied()
+        .filter(|c| !nav::subs_for_mode(c.0, show_exp).is_empty() || c.0 == at.cat)
+        .enumerate()
+    {
         let on = cat == at.cat;
         nav = nav.child(
             h_flex()
@@ -1343,6 +1349,47 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
                 }),
         );
     }
+    // Subtle footer toggle to reveal/hide experimental & extra pages (clean Files-style Settings by default).
+    {
+        let tip: SharedString = if show_exp {
+            "Hide experimental options".into()
+        } else {
+            "Show experimental options".into()
+        };
+        nav = nav.child(div().flex_1()).child(
+            h_flex()
+                .id("set-toggle-exp")
+                .h(px(32.))
+                .when(!strip, |d| d.px_3())
+                .when(strip, |d| {
+                    let tip = tip.clone();
+                    d.justify_center().tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
+                })
+                .gap_2()
+                .items_center()
+                .rounded(theme::RADIUS_SM)
+                .border_1()
+                .border_color(if show_exp { p.accent } else { p.border })
+                .text_xs()
+                .text_color(if show_exp { p.accent } else { p.text_secondary })
+                .hover(|st| st.bg(p.hover))
+                .child(Icon::new(if show_exp { L::Eye } else { L::SlidersHorizontal }).size(px(14.)))
+                .when(!strip, |d| {
+                    d.child(
+                        div()
+                            .min_w_0()
+                            .overflow_hidden()
+                            .whitespace_nowrap()
+                            .text_ellipsis()
+                            .child(if show_exp { "Ocultar experimentales" } else { "Ver experimentales" }),
+                    )
+                })
+                .on_click(move |_, window, cx| {
+                    settings::update(cx, |st| st.show_experimental_settings = !show_exp);
+                    window.refresh();
+                }),
+        );
+    }
     // (Ferry's page on screen shows this PC to everyone while it is: `ferry::page_seen`)
     {
         let u = ui(cx);
@@ -1359,7 +1406,7 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
         match at.sub {
             // a category: the cards of its sub-pages
             None => {
-                let mut cards: Vec<AnyElement> = nav::subs(at.cat).into_iter().enumerate().map(|(i, info)| sub_card(p, i, info)).collect();
+                let mut cards: Vec<AnyElement> = nav::subs_for_mode(at.cat, show_exp).into_iter().enumerate().map(|(i, info)| sub_card(p, i, info)).collect();
                 // "How rustyfiles runs" stands above General's sub-pages: the choice people ask about most (`run_mode`)
                 if at.cat == nav::Cat::General {
                     cards.insert(0, run_mode_card(p, &s));
@@ -7151,33 +7198,43 @@ fn download_update_now(cx: &mut App) {
 }
 
 const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
+#[allow(dead_code)]
 const SITE_URL: &str = "https://rustyfiles.com";
+#[allow(dead_code)]
 const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
+#[allow(dead_code)]
 const REDDIT_URL: &str = "https://www.reddit.com/r/rustyfilesapp/";
+#[allow(dead_code)]
 const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
+#[allow(dead_code)]
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
-/// The About page's top: the logo beside the name (the brand wordmark, as on rustyfiles.com and the speed test card), drawn once per
-/// theme at twice its size so it stays sharp up to 200 % scaling.
+/// The About page's top: the AeroFiles brand header.
 fn about_wordmark(p: &Palette) -> AnyElement {
-    use std::sync::{Arc, Mutex};
-    static DRAWN: Mutex<[Option<Arc<gpui_kit::RenderImage>>; 2]> = Mutex::new([None, None]);
-    const HEIGHT: f32 = 44.0;
-    let ink = if p.dark { crate::brand::WORDMARK_INK } else { "#1b1a1f" };
-    let image = {
-        let mut drawn = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
-        let slot = &mut drawn[p.dark as usize];
-        if slot.is_none() {
-            *slot = crate::brand::wordmark_image((HEIGHT * 2.0) as u32, ink);
-        }
-        slot.clone()
-    };
-    let Some(image) = image else { return div().into_any_element() };
-    div()
+    h_flex()
         .px_1()
         .pt_2()
         .pb_3()
-        .child(gpui_kit::img(image).h(px(HEIGHT)).w(px(HEIGHT * crate::brand::wordmark_aspect())))
+        .gap_3()
+        .items_center()
+        .child(
+            div()
+                .size(px(40.))
+                .rounded(theme::RADIUS)
+                .bg(p.selection)
+                .border_1()
+                .border_color(p.accent)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(Icon::new(L::FolderOpen).size(px(22.)).text_color(p.accent)),
+        )
+        .child(
+            h_flex()
+                .items_baseline()
+                .child(div().text_size(px(28.)).font_weight(FontWeight::BOLD).text_color(p.accent).child("Aero"))
+                .child(div().text_size(px(28.)).font_weight(FontWeight::BOLD).text_color(p.text).child("Files")),
+        )
         .into_any_element()
 }
 
@@ -7186,8 +7243,8 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let version = format!("{} {ver}", t!("Sürüm:"));
     let pp = *p;
     let s = cx.global::<Settings>().clone();
-    // the Store edition is updated by the Store: the switches for our own updates have nothing to switch there
-    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() {
+    // Upstream auto-updates only apply when experimental options are explicitly enabled, so AeroFiles never overwrites itself.
+    let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() || !s.show_experimental_settings {
         Vec::new()
     } else {
         vec![
@@ -7226,29 +7283,24 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         card(
             p,
             L::FolderOpen,
-            "rustyfiles",
+            "AeroFiles",
             Some(&version),
-            button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("rustyfiles {ver}")))),
+            button("copy-ver", p, t!("Kopyala"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(format!("AeroFiles {ver}")))),
         ),
-        update_card(p, &s),
-        section(p, "GitHub"),
-        link_row(p, "gh-star", L::Star, t!("GitHub'da yıldız ver"), Some(t!("rustyfiles işinize yarıyorsa başkalarının da bulmasına yardım eder.")), |_, _| open_url(REPO_URL)),
-        link_row(p, "coffee", L::Coffee, t!("Geliştiriciye bir kahve ısmarla"), Some(t!("rustyfiles'ı tek başıma geliştiriyorum; her destek, devam etmeme yardım eder.")), |_, _| open_url(crate::installer::DONATE)),
-        link_row(p, "gh-issue", L::MessageSquare, t!("Hata bildir ya da öneride bulun"), None, |_, _| open_url(ISSUES_URL)),
-        link_row(p, "gh-notes", L::ScrollText, t!("Sürüm notları"), None, |_, _| open_url(RELEASES_URL)),
-        section(p, t!("Topluluk")),
-        link_row(p, "site", L::Globe, t!("Web sitesi"), Some("rustyfiles.com"), |_, _| open_url(SITE_URL)),
-        link_row(p, "discord", L::Users, t!("Discord sunucusu"), Some(t!("Soru sor, fikir paylaş, yeni sürümlerden haberdar ol.")), |_, _| open_url(DISCORD_URL)),
-        link_row(p, "reddit", L::MessageCircle, "Reddit", Some("r/rustyfilesapp"), |_, _| open_url(REDDIT_URL)),
-        div()
-            .px_1()
-            .text_xs()
-            .text_color(p.text_secondary)
-            .child(t!("Rust + GPUI ile yazılmış, hiç donmayan hafif dosya yöneticisi."))
-            .into_any_element(),
+        card(
+            p,
+            L::Scale,
+            "Licencia MIT y créditos",
+            Some("Explorador ultrarrápido en Rust + GPUI con experiencia estilo Files. Basado en rustyfiles (© Gelen Medya, MIT License)."),
+            button("open-upstream", p, "GitHub Base", |_, _| open_url(REPO_URL)),
+        ),
+    ];
+    if s.show_experimental_settings {
+        v.push(update_card(p, &s));
+    }
+    v.extend([
         section(p, t!("Yardım ve destek")),
-        // in rustyfiles itself: it is a file manager, and the folder opened in File Explorer even with rustyfiles as the default
-        // one (issue 1163)
+        // in AeroFiles itself: opens the active settings/log directory
         link_row(p, "open-log", L::FolderOpen, t!("Kayıt ve ayar klasörünü aç"), settings::app_dir().map(|d| d.display().to_string()).as_deref(), |_, cx| {
             if let Some(d) = settings::app_dir() {
                 crate::open_main_window_in_front(Some(rf_core::history::Location::Path(d)), cx);
@@ -7287,9 +7339,9 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             },
             cx,
         ),
-    ];
-    // (after the update card: the wordmark, the version, the update card)
-    v.splice(3..3, own_updates);
+    ]);
+    let idx = 3 + usize::from(s.show_experimental_settings);
+    v.splice(idx..idx, own_updates);
     v
 }
 
