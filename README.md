@@ -10,6 +10,21 @@
 
 ---
 
+## Tour guiado en video (con voz)
+
+<p align="center">
+  <a href="https://github.com/Isaac503WT/AeroFiles/blob/main/docs/showcase/aerofiles-tour.mp4">
+    <img src="docs/showcase/video-poster.png" alt="Reproducir tour guiado en español de AeroFiles (1:30 · HD 720p)" width="88%">
+  </a>
+  <br>
+  <sub>
+    <b><a href="https://github.com/Isaac503WT/AeroFiles/blob/main/docs/showcase/aerofiles-tour.mp4">Ver en GitHub</a></b> ·
+    <a href="https://github.com/Isaac503WT/AeroFiles/raw/main/docs/showcase/aerofiles-tour.mp4">Descargar MP4 directo (4.0 MB · 1:30 · HD 720p)</a>
+  </sub>
+</p>
+
+---
+
 ## Vista previa
 
 | Inicio limpio y Google Drive | Panel doble |
