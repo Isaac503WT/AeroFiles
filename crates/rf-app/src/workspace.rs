@@ -6644,6 +6644,15 @@ impl Workspace {
         // a cloud or WSL place can be taken off the sidebar on its own (it comes back from Settings > Files and folders)
         if self.places.read(cx).cloud.iter().any(|c| c.path == path) {
             let at = items.len() - 2;
+            let is_gd = self.places.read(cx).cloud.iter().any(|c| c.path == path && crate::gdrive::is_gdrive_entry(&c.title, &c.path));
+            if is_gd {
+                let mut extra = crate::gdrive::context_items();
+                extra.push(Item::Separator);
+                for (offset, it) in extra.into_iter().enumerate() {
+                    items.insert(at + offset, it);
+                }
+            }
+            let at = items.len() - 2;
             let key = path.to_string_lossy().into_owned();
             items.insert(
                 at,
@@ -9270,29 +9279,99 @@ impl Workspace {
             }
         }
         let cloud = visible_places(self.places.read(cx).cloud.clone(), &cx.global::<crate::settings::Settings>().hidden_places);
-        if !cloud.is_empty() && shown("cloud") {
+        let has_mounted_gdrive = cloud.iter().any(|c| crate::gdrive::is_gdrive_entry(&c.title, &c.path));
+        if shown("cloud") {
             col = col.child(self.sidebar_fold(header(t!("Bulut ve Linux")), t!("Bulut ve Linux"), "cloud", folded("cloud"), rail, p, cx));
         }
-        if !cloud.is_empty() && shown("cloud") && !folded("cloud") {
+        if shown("cloud") && !folded("cloud") {
+            let row_h = if self.sidebar_rail { 36. } else { 32. };
+            let icon_px = if self.sidebar_rail { 18. } else { 16. };
             for (i, c) in cloud.into_iter().enumerate() {
                 let loc = Location::Path(c.path.clone());
                 let active = cur == loc;
                 let names: &'static [&'static str] = if c.title.starts_with("WSL:") { &["utilities-terminal", "terminal"] } else { &["folder-cloud", "folder-remote"] };
-                // a sync root shows its provider's picture in the Windows look
-                col = col.child(self.sidebar_item_with_shell_icon(
-                    ("sb-cloud", i).into(),
-                    c.icon,
-                    p.accent,
-                    crate::i18n::td(&c.title),
-                    loc,
-                    active,
-                    false,
-                    None,
-                    p,
-                    cx,
-                    names,
-                    c.shell_icon.as_deref(),
-                ));
+                if crate::gdrive::is_gdrive_entry(&c.title, &c.path) {
+                    let logo = crate::gdrive::logo_image(32);
+                    let click_loc = loc.clone();
+                    let menu_path = c.path.clone();
+                    col = col.child(
+                        h_flex()
+                            .id(("sb-gdrive", i))
+                            .h(px(row_h))
+                            .w_full()
+                            .px(px(if rail { 0. } else { 10. }))
+                            .gap_2p5()
+                            .items_center()
+                            .when(rail, |d| d.justify_center())
+                            .rounded(theme::RADIUS_SM)
+                            .cursor_pointer()
+                            .when(active, |d| d.bg(p.selection))
+                            .when(!active, |d| d.hover(|s| s.bg(p.hover)))
+                            .child(match logo {
+                                Some(im) => img(im).size(px(icon_px)).object_fit(ObjectFit::Contain).flex_shrink_0().into_any_element(),
+                                None => Icon::new(L::Cloud).size(px(icon_px)).text_color(p.accent).flex_shrink_0().into_any_element(),
+                            })
+                            .when(!rail, |d| {
+                                d.child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(crate::i18n::td(&c.title)))
+                            })
+                            .on_click(cx.listener(move |this, _, window, cx| this.navigate(click_loc.clone(), window, cx)))
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.sidebar_menu(menu_path.clone(), window, cx);
+                                }),
+                            ),
+                    );
+                } else {
+                    // a sync root shows its provider's picture in the Windows look
+                    col = col.child(self.sidebar_item_with_shell_icon(
+                        ("sb-cloud", i).into(),
+                        c.icon,
+                        p.accent,
+                        crate::i18n::td(&c.title),
+                        loc,
+                        active,
+                        false,
+                        None,
+                        p,
+                        cx,
+                        names,
+                        c.shell_icon.as_deref(),
+                    ));
+                }
+            }
+            // Google Drive entry always available via rclone (even without Google Drive for desktop installed)
+            if !has_mounted_gdrive {
+                let logo = crate::gdrive::logo_image(32);
+                col = col.child(
+                    h_flex()
+                        .id("sb-gdrive-setup")
+                        .h(px(row_h))
+                        .w_full()
+                        .px(px(if rail { 0. } else { 10. }))
+                        .gap_2p5()
+                        .items_center()
+                        .when(rail, |d| d.justify_center())
+                        .rounded(theme::RADIUS_SM)
+                        .cursor_pointer()
+                        .hover(|s| s.bg(p.hover))
+                        .child(match logo {
+                            Some(im) => img(im).size(px(icon_px)).object_fit(ObjectFit::Contain).flex_shrink_0().into_any_element(),
+                            None => Icon::new(L::Cloud).size(px(icon_px)).text_color(p.accent).flex_shrink_0().into_any_element(),
+                        })
+                        .when(!rail, |d| {
+                            d.child(div().flex_1().min_w_0().text_sm().text_color(p.text).overflow_hidden().text_ellipsis().whitespace_nowrap().child("Google Drive"))
+                                .child(div().text_size(px(10.)).text_color(p.text_tertiary).child("rclone"))
+                        })
+                        .on_click(|ev: &ClickEvent, window, cx| {
+                            crate::gdrive::show_menu(ev.position(), window, cx);
+                        })
+                        .on_mouse_down(MouseButton::Right, |ev: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            crate::gdrive::show_menu(ev.position, window, cx);
+                        }),
+                );
             }
         }
         let libraries = self.places.read(cx).libraries.clone();
