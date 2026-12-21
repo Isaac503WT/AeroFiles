@@ -125,6 +125,9 @@ pub fn data_dir() -> Option<PathBuf> {
 pub fn launcher() -> Option<PathBuf> {
     data_dir()?;
     let exe = std::env::current_exe().ok()?;
+    if exe.parent().is_some_and(|d| d.join(".aerofiles-portable").is_file()) {
+        return Some(exe);
+    }
     let stub = exe.parent()?.parent()?.join(exe.file_name()?);
     stub.is_file().then_some(stub)
 }
@@ -152,7 +155,7 @@ pub fn mark_window(hwnd: isize, app_id: &str) {
         unsafe {
             store.SetValue(&PKEY_AppUserModel_ID, &PROPVARIANT::from(app_id))?;
             store.SetValue(&PKEY_AppUserModel_RelaunchCommand, &PROPVARIANT::from(command.as_str()))?;
-            store.SetValue(&PKEY_AppUserModel_RelaunchDisplayNameResource, &PROPVARIANT::from("rustyfiles"))?;
+            store.SetValue(&PKEY_AppUserModel_RelaunchDisplayNameResource, &PROPVARIANT::from("AeroFiles"))?;
             store.SetValue(&PKEY_AppUserModel_RelaunchIconResource, &PROPVARIANT::from(icon.as_str()))?;
             store.Commit()
         }

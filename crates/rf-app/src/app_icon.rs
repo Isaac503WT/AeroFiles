@@ -27,10 +27,14 @@ pub fn set(icon: Option<String>, cx: &mut App) {
     write(icon);
 }
 
-/// At start: the chosen icon goes back on shortcuts that an update wrote again (nothing when none is chosen).
+/// At start: applies the chosen custom icon to shortcuts (when set) and always stamps our embedded/custom icon onto live windows.
 pub fn reapply(icon: Option<String>) {
     if icon.is_some() {
         write(icon);
+    } else {
+        std::thread::spawn(|| {
+            let _ = rf_win::app_icon::apply_to_windows(None);
+        });
     }
 }
 
