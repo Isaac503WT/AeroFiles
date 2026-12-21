@@ -123,9 +123,9 @@ pub fn is_google_drive_mount(d: &Drive) -> bool {
 }
 
 fn matches_google_drive_mount(kind: DriveKind, external: bool, fs: &str, label: &str) -> bool {
-    // Like the indexer's cloud-drive check, but require the observed filesystem and provider label
-    // rather than treating every fixed FAT32 disk as Google Drive.
-    kind == DriveKind::Fixed && !external && fs.eq_ignore_ascii_case("FAT32") && label.trim().eq_ignore_ascii_case("Google Drive")
+    // Recognize both Google Drive for desktop (`FAT32`) and `rclone mount` (`FUSE-rclone` / `FUSE-*`).
+    let is_virtual_fs = fs.eq_ignore_ascii_case("FAT32") || fs.to_ascii_uppercase().starts_with("FUSE-");
+    kind == DriveKind::Fixed && !external && is_virtual_fs && label.trim().eq_ignore_ascii_case("Google Drive")
 }
 
 #[cfg(test)]
@@ -136,6 +136,7 @@ mod google_drive_mount_tests {
     fn recognizes_the_google_mount_without_a_drive_letter() {
         assert!(matches_google_drive_mount(DriveKind::Fixed, false, "FAT32", "Google Drive"));
         assert!(matches_google_drive_mount(DriveKind::Fixed, false, "fat32", " Google Drive "));
+        assert!(matches_google_drive_mount(DriveKind::Fixed, false, "FUSE-rclone", "Google Drive"));
     }
 
     #[test]

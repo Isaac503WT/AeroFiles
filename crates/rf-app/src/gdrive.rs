@@ -256,6 +256,19 @@ pub fn show_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
+/// Stop running `rclone mount` processes so the mounted Google Drive letter disconnects cleanly.
+pub fn unmount_rclone() {
+    #[cfg(windows)]
+    std::thread::spawn(|| {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let _ = std::process::Command::new("taskkill.exe")
+            .args(["/IM", "rclone.exe", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+    });
+}
+
 /// Build extra context-menu items for an already-mounted Google Drive entry in `sidebar_menu`.
 pub fn context_items() -> Vec<Item> {
     let mut items = vec![
@@ -263,6 +276,11 @@ pub fn context_items() -> Vec<Item> {
             "Abrir Google Drive en la web",
             MenuIcon::Lucide(L::Globe),
             |_, _| open_web(),
+        ),
+        Item::action(
+            "Desmontar Google Drive (rclone)",
+            MenuIcon::Lucide(L::Unplug),
+            |_, _| unmount_rclone(),
         ),
         Item::action(
             "Conectar cuenta con rclone…",

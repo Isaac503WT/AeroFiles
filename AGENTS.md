@@ -46,7 +46,8 @@ Keep these invariants intact when making changes:
    - `is_our_command()` matches both `aerofiles` and `rustyfiles` (case-insensitive).
 8. **Google Drive via `rclone` (`crates/rf-app/src/gdrive.rs`, `brand.rs`, `workspace.rs`):**
    - Sidebar **Cloud** section always shows **Google Drive** with its official 4-color SVG logo (reusing `brand::render_svg_image`).
-   - Detects `rclone.exe` (PATH / WinGet) and configured `type: "drive"` remotes; offers web link, `winget` install, browser OAuth (`rclone config create gdrive drive`), and background `rclone mount` onto a free drive letter (`G:`..`Z:`).
+   - Detects `rclone.exe` (PATH / WinGet) and configured `type: "drive"` remotes; offers web link, `winget` install, browser OAuth (`rclone config create gdrive drive`), background `rclone mount` onto a free drive letter (`G:`..`Z:`), and one-click unmount (`unmount_rclone`).
+   - `places::is_google_drive_mount` recognizes both `FAT32` (Drive for desktop) and `FUSE-*` (`rclone mount` / WinFsp) with label `"Google Drive"`. `indexer.rs` already treats non-NTFS/ReFS fixed volumes (`FUSE-rclone`) as cloud drives (no recursive USN indexing).
 
 > **Maintenance rule:** Whenever a major feature or architectural change lands, update this `AGENTS.md` in the same session so future agents (OpenCode, Claude, Antigravity, Codex) always have an accurate map.
 
