@@ -7,11 +7,11 @@ fn main() {
 /// `locales/<code>.json` (UI translations, `{"<id>": "text"}`) embedded as
 /// `LOCALES: &[(code, json)]`, sorted by code. Files starting with "_" are not locales.
 fn locales() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../rf-app/locales");
+    let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR");
+    let dir = std::path::Path::new(&manifest_dir).join("../rf-app/locales");
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut found: Vec<(String, std::path::PathBuf)> = std::fs::read_dir(&dir)
-        .into_iter()
-        .flatten()
+        .expect("read crates/rf-app/locales")
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.extension().is_some_and(|x| x == "json"))
