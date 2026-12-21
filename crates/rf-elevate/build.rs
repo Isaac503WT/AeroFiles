@@ -1,7 +1,7 @@
 // The icon and the version resource of rustyfiles-elevated.exe (code signing checks it: every signed file names the product and its version).
 fn main() {
     #[cfg(windows)]
-    version_resource("rustyfiles helper for administrator jobs", "rustyfiles-elevated.exe");
+    version_resource("AeroFiles helper for administrator jobs", "rustyfiles-elevated.exe");
 }
 
 /// The version resource (Properties > Details, and what code signing checks: every signed file names the product and its version).
@@ -17,7 +17,7 @@ fn version_resource(description: &str, file: &str) {
     println!("cargo:rerun-if-changed={}", icon.display());
     let icon = icon.display().to_string().replace('\\', "/");
     let rc = format!(
-        "1 ICON \"{icon}\"\n1 VERSIONINFO\nFILEVERSION {commas}\nPRODUCTVERSION {commas}\nFILEOS 0x40004\nFILETYPE {kind}\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"Gelen Medya\"\n      VALUE \"FileDescription\", \"{description}\"\n      VALUE \"ProductName\", \"rustyfiles\"\n      VALUE \"FileVersion\", \"{ver}\"\n      VALUE \"ProductVersion\", \"{ver}\"\n      VALUE \"OriginalFilename\", \"{file}\"\n      VALUE \"LegalCopyright\", \"MIT License\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x0409, 0x04B0\n  END\nEND\n",
+        "1 ICON \"{icon}\"\n1 VERSIONINFO\nFILEVERSION {commas}\nPRODUCTVERSION {commas}\nFILEOS 0x40004\nFILETYPE {kind}\nBEGIN\n  BLOCK \"StringFileInfo\"\n  BEGIN\n    BLOCK \"040904B0\"\n    BEGIN\n      VALUE \"CompanyName\", \"AeroFiles\"\n      VALUE \"FileDescription\", \"{description}\"\n      VALUE \"ProductName\", \"AeroFiles\"\n      VALUE \"FileVersion\", \"{ver}\"\n      VALUE \"ProductVersion\", \"{ver}\"\n      VALUE \"OriginalFilename\", \"{file}\"\n      VALUE \"LegalCopyright\", \"MIT License\"\n    END\n  END\n  BLOCK \"VarFileInfo\"\n  BEGIN\n    VALUE \"Translation\", 0x0409, 0x04B0\n  END\nEND\n",
         kind = if file.ends_with(".dll") { "0x2" } else { "0x1" },
     );
     let path = out.join("version.rc");
