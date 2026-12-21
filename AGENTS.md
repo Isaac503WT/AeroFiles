@@ -44,6 +44,11 @@ Keep these invariants intact when making changes:
    - `clone_dialog` expands `owner/repo` shorthand to `https://github.com/owner/repo.git` and automatically navigates into the cloned folder.
 7. **Default File Manager recognition (`default_fm_undo.rs`, `default_fm.rs`, `neighbours.rs`, `app_icon.rs`):**
    - `is_our_command()` matches both `aerofiles` and `rustyfiles` (case-insensitive).
+8. **Google Drive via `rclone` (`crates/rf-app/src/gdrive.rs`, `brand.rs`, `workspace.rs`):**
+   - Sidebar **Cloud** section always shows **Google Drive** with its official 4-color SVG logo (reusing `brand::render_svg_image`).
+   - Detects `rclone.exe` (PATH / WinGet) and configured `type: "drive"` remotes; offers web link, `winget` install, browser OAuth (`rclone config create gdrive drive`), and background `rclone mount` onto a free drive letter (`G:`..`Z:`).
+
+> **Maintenance rule:** Whenever a major feature or architectural change lands, update this `AGENTS.md` in the same session so future agents (OpenCode, Claude, Antigravity, Codex) always have an accurate map.
 
 ## 3. Coding Rules
 
