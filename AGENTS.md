@@ -1,82 +1,91 @@
-# For AI coding agents working on rustyfiles
+# AeroFiles — Guide for AI Coding Agents (OpenCode, Claude Code, Antigravity, Codex)
 
-Short rules for a tool that writes code here (and for the person driving it). The human version is
-[CONTRIBUTING.md](CONTRIBUTING.md); where the two differ, this file is the stricter one.
+This file is automatically loaded by `CLAUDE.md` (`@AGENTS.md`) and compatible coding agents. Follow these rules whenever working on **AeroFiles**.
 
-## Before you write anything
+## 1. Project & Workspace Layout
 
-1. **Work from today's `main` of `gelenmedya/rustyfiles`.** Fixes land every day. In a fork, `origin`
-   is the fork, and its `main` is usually behind, so name the real repository:
-   `git fetch https://github.com/gelenmedya/rustyfiles main && git rebase FETCH_HEAD`.
-   Read the code as it is there, not the released version the issue was written against.
-2. **Check that the work is still open.** Read the whole issue, its last comments included, and search
-   the open and recently merged pull requests for the same fix (`gh pr list --state all --search "<issue number or words>"`).
-   Several pull requests have repeated a fix that was already on `main`.
-3. **Find the cause before the fix.** Reproduce the problem, or measure it, and say in the pull request
-   what the cause was. A change that makes the symptom go away without a named cause is not taken.
+- **Source code & Git repo:** `D:\Explorador Rust\AeroFiles-src` (branch: **`custom-files-ux`**)
+- **Portable app (daily use):** `D:\Explorador Rust\AeroFiles`
+  - `AeroFiles.exe` (main GUI app, built from `rf-app --bin rustyfiles`)
+  - `directlook.exe` (Spacebar Quick Look stub, built from `rf-launcher --bin directlook`)
+  - `rustyfiles-elevated.exe` (on-demand admin helper, built from `rf-elevate --bin rustyfiles-elevated`)
+  - `rustyfiles_dialog.dll` (COM Open/Save dialog server, built from `rf-dialog`)
+  - `.aerofiles-portable` (enables single-folder portable mode: stores all config/logs/index in `./data`)
+- **One-step rebuild & deploy script:** `D:\Explorador Rust\actualizar-portable.ps1` (supports `-Release` for LTO and `-NoLaunch`)
+- **Design/UX reference (READ-ONLY):** `D:\Explorador Rust\Files` (`files-community/Files`, C#/WinUI 3 — `LICENSE-MIT` / `LICENSE-MPL`). **Never copy code from `Files`;** use it only for UX/layout inspiration and implement cleanly in Rust.
 
-## What goes into a pull request
+> **Do NOT** run `git fetch/rebase` against `gelenmedya/rustyfiles` or push to `origin` unless the user explicitly asks. `origin` still points upstream until the user configures their own GitHub repository.
 
-- **One change.** No refactoring, renaming or tidying beside it.
-- **Never run `cargo fmt`** and do not reformat lines you did not change: the tree is not formatted
-  with rustfmt, and a reformatted file cannot be reviewed.
-- **Only the files of the change.** Keep your own files out: screenshot folders
-  (`.agent-screenshots/`), plans, notes, tool settings. No version bumps, no edits to
-  `.github/workflows/`, `vendor/` or `Cargo.lock` unless the change is about exactly that.
-- **No new dependency** without asking in the issue first.
-- **A new setting is off by default** (unless it fixes something) and has its own switch in Settings.
+## 2. What AeroFiles Already Changed (Do Not Undo)
 
-## The code
+Keep these invariants intact when making changes:
 
-- **Layout.** `crates/rf-app` is the interface (GPUI), `rf-win` everything that talks to Windows,
-  `rf-core`, `rf-archive` and `rf-nearby` are shared with the macOS app, `rf-dialog` is the DLL that
-  runs inside other programs for Open/Save, `rf-shellguard` watches the Explorer replacement,
-  `rf-convert` is the converter's core (pure Rust: what turns into what, and the writing),
-  `rf-i18n` the interface languages (`t!`; the English pairs stay in `crates/rf-app/src/i18n_en.rs`
-  and the locale files in `crates/rf-app/locales`). DirectLook runs inside `rustyfiles.exe`
-  (`--directlook`); `rf-launcher` builds the small `directlook.exe` that starts it. The
-  macOS app (`macos/`, `crates/rf-mac`) is outside the Windows workspace and builds on a Mac only:
-  if you change a public type in a shared crate, search `crates/rf-mac` for its uses.
-- **Nothing waits on the interface thread.** Disk, shell and network calls run on a background
-  executor; a slow or failing part must not freeze or take down another one.
-- **Comments say why**, in plain English, with the issue number, the way the code around them does.
-- **Interface texts** are written in Turkish inside `t!("...")`, with the English in
-  `crates/rf-app/src/i18n_en.rs`. If you do not know Turkish, put the English in both places and say
-  so in the pull request. Do not edit `crates/rf-app/locales/*.json`: the maintainer runs the
-  translations.
+1. **Identity & MIT compliance:**
+   - Window titles (`... - AeroFiles`), executable version info (`rustyfiles.rc`), tray labels (`background.rs`), About page header + MIT credits card (`settings_view.rs`), and custom `AppUserModelID` (`AeroFiles.App` / `AeroFiles.Portable` in `installer.rs`).
+   - `auto_update` defaults to `false` so upstream builds never overwrite AeroFiles.
+   - Custom vector/multi-size ICO suite (`rustyfiles.svg`, `rustyfiles-small.svg`, `rustyfiles.ico`, `rustyfiles.png`, `directlook*.svg`, `directlook.ico`).
+   - `rf-elevate` visible `FileDescription` / `ProductName` / `CompanyName` and UAC dialog titles are branded **AeroFiles** (keep internal executable filename `rustyfiles-elevated.exe`, pipe, task name, and `Program Files\rustyfiles-helper` intact for IPC/security checks).
+2. **Portable single-folder mode (`crates/rf-win/src/portable.rs`):**
+   - Presence of `.aerofiles-portable` next to `AeroFiles.exe` stores all user data in `./data`.
+   - Default profile dirs in `settings.rs` use `AeroFiles` (not `rustyfiles`).
+3. **All 49 locales fixed (`crates/rf-i18n/build.rs`):**
+   - Uses `std::env::var("CARGO_MANIFEST_DIR")` at runtime (NOT `env!`), so moving/renaming the project folder never drops locales.
+   - User-visible brand mentions in `es-ES.json`, `es-419.json`, and `i18n_en.rs` are rebranded to **AeroFiles** (keep technical names like `rustyfiles.log`, `rustyfiles_dialog.dll`, `rustyfiles-shellguard.exe`, and `RUSTYFILES_*` env vars untouched).
+4. **Clean Files-style Settings (`settings.rs`, `settings_nav.rs`, `settings_view.rs`):**
+   - `show_experimental_settings: bool` defaults to `false`.
+   - Hides experimental/extra pages by default (`GeneralSeasonal`, `HyperMouse`, `Dock*`, `Desktop`, `Addons`, `Ferry`, `Organizer`, `Speed`), while keeping core explorer pages and `Sub::Integration` visible.
+   - Subtle bottom toggle **"Ver experimentales" / "Ocultar experimentales"** reveals them on demand.
+   - `run_mode_card` hides `Mode::WithDock` / `Mode::Shell` while clean mode is active.
+5. **Clean collapsible Home (`folder_view.rs`, `suggest.rs`, `workspace.rs`):**
+   - `home_folded: Vec<String>` persists collapsed Home widget sections (`quick`, `drives`, `devices`, `network`, `tags`, `recent`) with chevron + item counts.
+   - Hides the *Quick setup* banner and promo strips (*GitHub Star*, *Buy me a coffee*) unless experimental mode is enabled.
+6. **Git actions in Command Palette (`actions.rs`, `command_palette.rs`, `git_ui.rs`, `workspace.rs`):**
+   - 8 Git actions (`GitClone`, `GitInit`, `GitCommit`, `GitNewBranch`, `GitPull`, `GitPush`, `GitSync`, `GitFetch`) wired to Command Palette and shortcut editor.
+   - `clone_dialog` expands `owner/repo` shorthand to `https://github.com/owner/repo.git` and automatically navigates into the cloned folder.
+7. **Default File Manager recognition (`default_fm_undo.rs`, `default_fm.rs`, `neighbours.rs`, `app_icon.rs`):**
+   - `is_our_command()` matches both `aerofiles` and `rustyfiles` (case-insensitive).
 
-## Building and trying
+## 3. Coding Rules
 
+- **Minimal, focused changes.** Don't refactor unrelated code.
+- **Never run `cargo fmt` globally.** The tree is not rustfmt-formatted; reformatting destroys diffs and auditability.
+- **Nothing blocks the UI thread.** Disk, shell, registry, and network calls run on a background executor; notify/refresh windows on the UI thread when done.
+- **No new dependencies** without asking the user first.
+- **Safety first:** Never terminate `explorer.exe`, never modify the user's real registry/shell settings during automated tests, and always test GUI changes with an isolated config (`RUSTYFILES_CONFIG_DIR=<temp>` and `RUSTYFILES_MULTI_INSTANCE=1`).
+- **i18n convention:** Keys inside `t!("...")` are Turkish strings (matched by FNV-1a hash in `locales/*.json`); add English values in `crates/rf-app/src/i18n_en.rs`. If adding a new Spanish string directly in `es-ES.json` / `es-419.json`, compute the exact FNV-1a 32-bit hex key (`rf_i18n::key_id`).
+- **ARM64 & Windows compatibility:** Keep code free of unguarded x86-only assumptions.
+
+## 4. Build, Test & Deploy (Windows PowerShell)
+
+`rc.exe` from the Windows SDK is required for embedding icons/version resources when not running in a VS Developer Prompt:
+
+```powershell
+$rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+$env:PATH = "$($rc.DirectoryName);$env:PATH"; $env:RC = $rc.FullName
 ```
-cargo test -p rf-app -p rf-win -p rf-core
-cargo run -p rf-app --bin rustyfiles -- C:\some\folder
+
+Useful commands (from `D:\Explorador Rust\AeroFiles-src`):
+
+```powershell
+# Targeted unit tests (always fast once target/debug is warm)
+cargo test -p rf-i18n --lib
+cargo test -p rf-win --lib -- default_fm::tests
+cargo test -p rf-win --lib -- portable::tests
+cargo test -p rf-app --lib -- settings_nav::tests
+cargo test -p rf-app --lib -- git_ui::tests
+
+# Full portable rebuild + update D:\Explorador Rust\AeroFiles (preserves ./data)
+& 'D:\Explorador Rust\actualizar-portable.ps1'
+
+# Full release build with LTO (for GitHub Releases)
+& 'D:\Explorador Rust\actualizar-portable.ps1' -Release -NoLaunch
 ```
 
-- **Try it in a copy with its own settings**, never on the user's real ones:
-  `RUSTYFILES_CONFIG_DIR=<empty folder>` and `RUSTYFILES_MULTI_INSTANCE=1`.
-- Do not end `explorer.exe`, change the shell in the registry, or do anything that asks for
-  administrator rights as part of a test.
-- Add a test for logic that can break (parsing, sorting, file operations). Tests that measure speed
-  depend on the machine: if one fails, run it alone before believing it, and never loosen its limit.
-- **A test fails?** Run it on a clean `main` first. If it fails there too it is not yours: say so in
-  the pull request, and do not "fix", skip or delete it on the way.
-- **What CI runs on a pull request:** `cargo test --workspace`, a release build
-  (`cargo build --release -p rf-app -p rf-dialog`), and a release build for Windows on ARM with
-  `--locked` (`--target aarch64-pc-windows-msvc`). So the code has to compile for ARM64 too (no
-  x86-only code without a `cfg`), and `Cargo.lock` has to be committed whenever a dependency changed.
+## 5. Multi-Agent Handoff & Audit Checklist
 
-## Commits and the pull request's text
+Before ending a work session in any AI tool (OpenCode, Claude, Antigravity, etc.):
 
-- **Every commit of the branch lands in the history as it is** (branches are merged, not squashed).
-  So each commit title is short, plain English, under 72 characters, and says what changed for the
-  person using the program: "The tab menu has Open in terminal", not "feat: add menu item" or "fix
-  review comments". Squash work-in-progress commits before asking for review.
-- **Title of the pull request:** the same style.
-- **Body:** what was wrong and why, what you changed, and how you tried it (Windows version, the
-  steps, a picture for anything visible). Link the issue.
-- **Try it, and show it.** As far as you can, run the change on a real window and do what the issue
-  describes; put a screenshot (a short GIF for anything that moves) in the pull request. A change we
-  have seen working is reviewed much sooner than one that only compiles.
-- **Say what you did not try.** "Compiles and the tests pass" is not "works": if the change was never
-  run on a real window, write that. An honest "untested on Windows 10" is worth more than a
-  confident summary.
+1. Run the relevant unit tests and verify compilation passes with zero new errors.
+2. Check `git status` and `git diff --stat` — make sure no scratch files, logs, or screenshots are left tracked or untracked in the repo.
+3. Make a **clean, descriptive commit** on `custom-files-ux` summarizing *what changed* and *why* (never leave half-finished edits uncommitted).
+4. Note clearly in your final message **what was tested on a live window vs. only compiled/unit-tested**, so the next agent or audit session starts with full context.
