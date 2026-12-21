@@ -1,32 +1,56 @@
-<!-- rustyfiles logo: dark folder with an ember bolt (bolt: Lucide "zap", ISC). Source of tools/make_icon.py -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.00 -53.09 1027.28 1027.28">
+<!-- AeroFiles logo (32-256 px): Aero cyan-sapphire tab, frosted sheet, deep slate glass pocket, and glowing Aero delta-wing emblem -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
   <defs>
-    <linearGradient id="backd1200" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="801">
-      <stop offset="0" stop-color="#4a4a4f"/><stop offset="1" stop-color="#1c1c1f"/>
+    <linearGradient id="afBack" gradientUnits="userSpaceOnUse" x1="160" y1="96" x2="864" y2="520">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="0.55" stop-color="#0ea5e9"/>
+      <stop offset="1" stop-color="#0369a1"/>
     </linearGradient>
-    <linearGradient id="frontd1200" gradientUnits="userSpaceOnUse" x1="0" y1="159" x2="0" y2="800">
-      <stop offset="0" stop-color="#2c2c31"/><stop offset="1" stop-color="#050506"/>
+    <linearGradient id="afDoc" gradientUnits="userSpaceOnUse" x1="512" y1="184" x2="512" y2="340">
+      <stop offset="0" stop-color="#f8fafc"/>
+      <stop offset="1" stop-color="#bae6fd"/>
     </linearGradient>
-    <linearGradient id="boltd1200" gradientUnits="userSpaceOnUse" x1="430" y1="222" x2="600" y2="737">
-      <stop offset="0" stop-color="#ffd2a6"/><stop offset="1" stop-color="#ff6a1a"/>
+    <linearGradient id="afFront" gradientUnits="userSpaceOnUse" x1="512" y1="264" x2="512" y2="920">
+      <stop offset="0" stop-color="#1e293b"/>
+      <stop offset="0.55" stop-color="#0f172a"/>
+      <stop offset="1" stop-color="#060b14"/>
     </linearGradient>
-    <linearGradient id="rimd1200" gradientUnits="userSpaceOnUse" x1="0" y1="159" x2="0" y2="420">
-      <stop offset="0" stop-color="#fff" stop-opacity="0.16"/><stop offset="1" stop-color="#fff" stop-opacity="0"/>
-    </linearGradient>
-    <linearGradient id="boltlod1200" gradientUnits="userSpaceOnUse" x1="500" y1="420" x2="640" y2="737">
-      <stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#d9480f"/>
-    </linearGradient>
-    <radialGradient id="glowd1200" gradientUnits="userSpaceOnUse" cx="514" cy="539.5" r="330">
-      <stop offset="0" stop-color="#ff6a1a" stop-opacity="0.34"/><stop offset="1" stop-color="#ff6a1a" stop-opacity="0"/>
+    <radialGradient id="afGlow" gradientUnits="userSpaceOnUse" cx="512" cy="576" r="350">
+      <stop offset="0" stop-color="#38bdf8" stop-opacity="0.36"/>
+      <stop offset="0.65" stop-color="#0284c7" stop-opacity="0.10"/>
+      <stop offset="1" stop-color="#0284c7" stop-opacity="0"/>
     </radialGradient>
-    <linearGradient id="boltzd1200" x1="0" y1="0" x2="0.3" y2="1">
-      <stop offset="0" stop-color="#ffd2a6"/><stop offset="1" stop-color="#ff6a1a"/>
+    <linearGradient id="afRim" gradientUnits="userSpaceOnUse" x1="512" y1="264" x2="512" y2="620">
+      <stop offset="0" stop-color="#e0f2fe" stop-opacity="0.45"/>
+      <stop offset="0.4" stop-color="#38bdf8" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#38bdf8" stop-opacity="0.04"/>
     </linearGradient>
-    <clipPath id="fcd1200"><path d="M129.37 159.36l768.54 0c70.55,0 128.09,57.54 128.09,128.09l0 504.27c0,70.55 -57.54,128.09 -128.09,128.09l-768.54 0c-70.55,0 -128.09,-57.54 -128.09,-128.09l0 -504.27c0,-70.55 57.54,-128.09 128.09,-128.09z"/></clipPath>
+    <linearGradient id="afWing" gradientUnits="userSpaceOnUse" x1="340" y1="380" x2="684" y2="756">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="0.45" stop-color="#bae6fd"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="afStream" gradientUnits="userSpaceOnUse" x1="360" y1="620" x2="680" y2="740">
+      <stop offset="0" stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#0284c7"/>
+    </linearGradient>
+    <clipPath id="afFrontClip">
+      <rect x="64" y="264" width="896" height="656" rx="116"/>
+    </clipPath>
   </defs>
-  <path d="M129.37 0l157.46 0c35.27,0 65.63,12.57 90.57,37.52l14.27 14.27c24.94,24.94 55.3,37.52 90.57,37.52l415.66 0c70.55,0 128.09,57.54 128.09,128.09l0 504.27c0,70.55 -57.54,128.09 -128.09,128.09l-768.54 0c-70.55,0 -128.09,-57.54 -128.09,-128.09l0 -593.58c0,-70.55 57.54,-128.09 128.09,-128.09z" fill="url(#backd1200)"/>
-  <path d="M129.37 159.36l768.54 0c70.55,0 128.09,57.54 128.09,128.09l0 504.27c0,70.55 -57.54,128.09 -128.09,128.09l-768.54 0c-70.55,0 -128.09,-57.54 -128.09,-128.09l0 -504.27c0,-70.55 57.54,-128.09 128.09,-128.09z" fill="url(#frontd1200)"/>
-  <rect x="0" y="150" width="1028" height="780" fill="url(#glowd1200)" clip-path="url(#fcd1200)"/>
-  <path d="M129.37 159.36l768.54 0c70.55,0 128.09,57.54 128.09,128.09l0 504.27c0,70.55 -57.54,128.09 -128.09,128.09l-768.54 0c-70.55,0 -128.09,-57.54 -128.09,-128.09l0 -504.27c0,-70.55 57.54,-128.09 128.09,-128.09z" fill="none" stroke="url(#rimd1200)" stroke-width="5"/>
-  <path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" transform="translate(201.0 227.5) scale(26)" fill="url(#boltzd1200)"/>
+
+  <!-- Back Aero Cyan Folder + Tab -->
+  <path d="M180 104 L364 104 C400 104 432 118 456 144 L484 174 C506 196 534 208 566 208 L844 208 C908 208 960 260 960 324 L960 804 C960 868 908 920 844 920 L180 920 C116 920 64 868 64 804 L64 220 C64 156 116 104 180 104 Z" fill="url(#afBack)"/>
+
+  <!-- Subtle Frosted Paper Layer -->
+  <rect x="136" y="196" width="752" height="170" rx="44" fill="url(#afDoc)" opacity="0.92"/>
+
+  <!-- Front Dark Aero Glass Pocket -->
+  <rect x="64" y="264" width="896" height="656" rx="116" fill="url(#afFront)"/>
+  <rect x="64" y="264" width="896" height="656" fill="url(#afGlow)" clip-path="url(#afFrontClip)"/>
+  <rect x="67" y="267" width="890" height="650" rx="113" fill="none" stroke="url(#afRim)" stroke-width="6"/>
+
+  <!-- Aero Wing / Stylized 'A' Stream Emblem -->
+  <path d="M512 382 C527 382 541 390 549 403 L732 696 C742 713 730 735 710 735 L628 735 C614 735 601 728 594 716 L512 580 L430 716 C423 728 410 735 396 735 L314 735 C294 735 282 713 292 696 L475 403 C483 390 497 382 512 382 Z" fill="url(#afWing)"/>
+  <path d="M412 632 C478 594 546 594 612 632 L578 684 C534 662 490 662 446 684 Z" fill="url(#afStream)"/>
 </svg>

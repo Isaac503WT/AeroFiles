@@ -7209,26 +7209,38 @@ const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
 #[allow(dead_code)]
 const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
 
-/// The About page's top: the AeroFiles brand header.
+/// The About page's top: the AeroFiles custom vector logo beside the brand name.
 fn about_wordmark(p: &Palette) -> AnyElement {
+    use std::sync::{Arc, Mutex};
+    static LOGO: Mutex<Option<Arc<gpui_kit::RenderImage>>> = Mutex::new(None);
+    let badge = {
+        let mut slot = LOGO.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = crate::brand::small_logo_image(88);
+        }
+        slot.clone()
+    };
+    let icon_el: AnyElement = match badge {
+        Some(img) => gpui_kit::img(img).size(px(44.)).into_any_element(),
+        None => div()
+            .size(px(40.))
+            .rounded(theme::RADIUS)
+            .bg(p.selection)
+            .border_1()
+            .border_color(p.accent)
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(L::FolderOpen).size(px(22.)).text_color(p.accent))
+            .into_any_element(),
+    };
     h_flex()
         .px_1()
         .pt_2()
         .pb_3()
         .gap_3()
         .items_center()
-        .child(
-            div()
-                .size(px(40.))
-                .rounded(theme::RADIUS)
-                .bg(p.selection)
-                .border_1()
-                .border_color(p.accent)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(L::FolderOpen).size(px(22.)).text_color(p.accent)),
-        )
+        .child(icon_el)
         .child(
             h_flex()
                 .items_baseline()

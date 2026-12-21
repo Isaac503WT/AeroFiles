@@ -1,6 +1,20 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024"><defs>
-    <linearGradient id="dlring" x1="0" y1="0" x2="0.4" y2="1"><stop offset="0" stop-color="#ffb37a"/><stop offset="1" stop-color="#ff6a1a"/></linearGradient>
-    <linearGradient id="dlbolt" x1="0" y1="0" x2="0.3" y2="1"><stop offset="0" stop-color="#ffd2a6"/><stop offset="1" stop-color="#ff6a1a"/></linearGradient>
-    <linearGradient id="dlhandle" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a3d"/><stop offset="1" stop-color="#d9480f"/></linearGradient>
-    <linearGradient id="dlglass" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2c2c31"/><stop offset="1" stop-color="#050506"/></linearGradient>
-</defs><line x1="650.5" y1="650.5" x2="883.9" y2="883.9" stroke="url(#dlhandle)" stroke-width="170" stroke-linecap="round"/><circle cx="420" cy="420" r="290" fill="url(#dlglass)" stroke="url(#dlring)" stroke-width="120"/><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" transform="translate(216.0 216.0) scale(17)" fill="url(#dlbolt)"/></svg>
+<!-- AeroFiles DirectLook companion icon (16-24 px) -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="dlRingSm" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0" stop-color="#7dd3fc"/>
+      <stop offset="1" stop-color="#0284c7"/>
+    </linearGradient>
+    <linearGradient id="dlWingSm" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#38bdf8"/>
+    </linearGradient>
+    <linearGradient id="dlGlassSm" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1e293b"/>
+      <stop offset="1" stop-color="#060b14"/>
+    </linearGradient>
+  </defs>
+  <line x1="650" y1="650" x2="892" y2="892" stroke="#0284c7" stroke-width="165" stroke-linecap="round"/>
+  <circle cx="420" cy="420" r="305" fill="url(#dlGlassSm)" stroke="url(#dlRingSm)" stroke-width="105"/>
+  <path d="M420 242 C434 242 446 250 454 262 L592 486 C601 501 590 520 572 520 L502 520 C490 520 479 514 472 503 L420 416 L368 503 C361 514 350 520 338 520 L268 520 C250 520 239 501 248 486 L386 262 C394 250 406 242 420 242 Z" fill="url(#dlWingSm)"/>
+</svg>
