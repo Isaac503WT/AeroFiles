@@ -2085,7 +2085,10 @@ fn run_mode_card(p: &Palette, s: &Settings) -> AnyElement {
             )
     };
     let mut tiles: Vec<AnyElement> = Vec::new();
-    for m in Mode::ALL.into_iter().filter(|m| *m != Mode::Shell || guard.is_some()) {
+    for m in Mode::ALL.into_iter().filter(|m| {
+        (*m != Mode::Shell || guard.is_some())
+            && (s.show_experimental_settings || !matches!(m, Mode::WithDock | Mode::Shell) || now == Some(*m))
+    }) {
         let (id, icon, line) = match m {
             Mode::Beside => ("run-mode-beside", L::AppWindow, t!("Yalnızca uygulama")),
             Mode::Instead => ("run-mode-instead", L::FolderOpen, t!("Klasörler ve Win+E rustyfiles'ta")),
@@ -2124,7 +2127,7 @@ fn choose_run_mode(to: crate::run_mode::Mode, now: crate::run_mode::Facts, guard
         settings::update(cx, |s| crate::run_mode::apply_settings(s, &plan));
         let (fm, start) = (plan.default_fm, plan.start_with_windows);
         if let (true, Ok(exe)) = (fm.is_some() || start.is_some(), std::env::current_exe().map(|e| rf_win::package::launch_path(&e))) {
-            std::thread::spawn(move || {
+            let task = cx.background_executor().spawn(async move {
                 if let Some(on) = fm {
                     let classes = rf_win::default_fm::CLASSES;
                     let r = if on { rf_win::default_fm::enable(&exe.display().to_string(), classes) } else { rf_win::default_fm::disable(classes) };
@@ -2139,6 +2142,11 @@ fn choose_run_mode(to: crate::run_mode::Mode, now: crate::run_mode::Facts, guard
                     log::warn!("run mode, start with Windows: {e}");
                 }
             });
+            cx.spawn(async move |cx| {
+                task.await;
+                let _ = cx.update(|cx| cx.refresh_windows());
+            })
+            .detach();
         }
         cx.refresh_windows();
     };
@@ -6762,9 +6770,9 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             L::AppWindow,
             t!("Varsayılan dosya yöneticisi olarak ayarla"),
             Some(t!("Klasörler, Win+E ve Dosya Gezgini'nin kendisi (aramadan ya da kısayolundan açılsa da) rustyfiles ile açılır. Yalnızca bu kullanıcı için; istediğiniz an geri alınır.")),
-            switch("dfm", p, dfm_on, move |window, _| {
+            switch("dfm", p, dfm_on, move |window, cx| {
                 let exe = std::env::current_exe().map(|e| rf_win::package::launch_path(&e).display().to_string()).unwrap_or_default();
-                std::thread::spawn(move || {
+                let task = cx.background_executor().spawn(async move {
                     let classes = rf_win::default_fm::CLASSES;
                     let r = if dfm_on { rf_win::default_fm::disable(classes) } else { rf_win::default_fm::enable(&exe, classes) };
                     if let Err(e) = r {
@@ -6772,6 +6780,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                     }
                     crate::DEFAULT_FM.store(rf_win::default_fm::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
                 });
+                cx.spawn(async move |cx| {
+                    task.await;
+                    let _ = cx.update(|cx| cx.refresh_windows());
+                })
+                .detach();
                 window.refresh();
             }),
         ),
@@ -6844,9 +6857,9 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
             text.push(' ');
             text.push_str(t!("Bu program artık bulunamıyor, bu yüzden klasörler açılmıyor olabilir (\"Uygulama bulunamadı\")."));
         }
-        let take = button("dfm-take-over", p, t!("Yine de rustyfiles kullansın"), |window, _| {
+        let take = button("dfm-take-over", p, t!("Yine de rustyfiles kullansın"), |window, cx| {
             let exe = std::env::current_exe().map(|e| rf_win::package::launch_path(&e).display().to_string()).unwrap_or_default();
-            std::thread::spawn(move || {
+            let task = cx.background_executor().spawn(async move {
                 let classes = rf_win::default_fm::CLASSES;
                 // (its values are kept and put back when the default file manager is turned off)
                 let r = rf_win::default_fm::enable(&exe, classes).and_then(|_| rf_win::default_fm::take_over_folders(&exe, classes));
@@ -6855,6 +6868,11 @@ fn advanced(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 }
                 crate::DEFAULT_FM.store(rf_win::default_fm::is_enabled(classes), std::sync::atomic::Ordering::Relaxed);
             });
+            cx.spawn(async move |cx| {
+                task.await;
+                let _ = cx.update(|cx| cx.refresh_windows());
+            })
+            .detach();
             window.refresh();
         });
         out.push(card(p, L::TriangleAlert, t!("Klasörleri başka bir program açıyor"), Some(&text), take));
@@ -7428,7 +7446,7 @@ fn pick_into(window: &mut Window, cx: &mut App, title: &str, target: PickTarget)
             0 => pick(owner, &title, Pick::File { filters: &f(&images) }),
             1 | 4 | 5 | 6 => pick(owner, &title, Pick::File { filters: &f(&exe) }),
             7 => pick(owner, &title, Pick::File { filters: &[("QuickLook", "QuickLook.exe")] }),
-            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "rustyfiles-ayarlar.toml" }),
+            2 => pick(owner, &title, Pick::Save { filters: &f(&toml), default_name: "aerofiles-ajustes.toml" }),
             _ => pick(owner, &title, Pick::File { filters: &f(&toml) }),
         };
         let _ = tx.send(r);

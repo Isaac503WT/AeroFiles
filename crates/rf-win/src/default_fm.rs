@@ -53,16 +53,16 @@ pub fn register_app(exe: &str, classes_root: &str) -> anyhow::Result<()> {
     base.create(format!(r"{PROGID}\shell\open\command"))?.set_string("", format!("\"{exe}\" \"%1\""))?;
     // the name and icon "Open with" / Default apps show for this handler
     let app = base.create(format!(r"{PROGID}\Application"))?;
-    app.set_string("ApplicationName", "rustyfiles")?;
+    app.set_string("ApplicationName", "AeroFiles")?;
     app.set_string("ApplicationIcon", format!("\"{exe}\",0"))?;
-    app.set_string("ApplicationCompany", "rustyfiles")?;
+    app.set_string("ApplicationCompany", "AeroFiles")?;
     for e in ARCHIVE_EXTS {
         base.create(format!(r"{e}\OpenWithProgids"))?.set_string(PROGID, "")?;
     }
     let root = software_root(classes_root);
     let caps_path = format!(r"{root}\rustyfiles\Capabilities");
     let caps = CURRENT_USER.create(&caps_path)?;
-    caps.set_string("ApplicationName", "rustyfiles")?;
+    caps.set_string("ApplicationName", "AeroFiles")?;
     caps.set_string("ApplicationDescription", crate::tr::tr("Hızlı dosya yöneticisi"))?;
     let fa = caps.create("FileAssociations")?;
     for e in ARCHIVE_EXTS {
@@ -138,7 +138,7 @@ fn other_handler_of(classes_root: &str, class: &str) -> Option<OtherHandler> {
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "open".into());
     let command = verb_command(classes_root, &format!(r"{class}\shell\{verb}"))?;
-    if command.to_lowercase().contains("rustyfiles") {
+    if is_our_command(&command) {
         return None;
     }
     let program = program_of(&command);
@@ -186,7 +186,7 @@ pub fn registered_exe(classes_root: &str) -> Option<std::path::PathBuf> {
         Some(rest) => rest.split('"').next()?,
         None => v.split(' ').next()?,
     };
-    exe.to_lowercase().contains("rustyfiles").then(|| exe.into())
+    is_our_command(exe).then(|| exe.into())
 }
 
 /// While we are the default, a registered exe that no longer exists (moved, rebuilt elsewhere,
@@ -203,7 +203,7 @@ pub fn heal(current: &str, classes_root: &str) -> bool {
     match registered_exe(classes_root) {
         Some(old) if !old.exists() => enable(current, classes_root).is_ok(),
         Some(_) => false,
-        None if verb_command(classes_root, r"Folder\shell\explore").is_some_and(|c| c.to_lowercase().contains("rustyfiles")) => {
+        None if verb_command(classes_root, r"Folder\shell\explore").is_some_and(|c| is_our_command(&c)) => {
             enable(current, classes_root).is_ok()
         }
         None => false,
@@ -424,6 +424,18 @@ mod tests {
         assert!(!is_shell_place(r"C:\Users"));
         assert!(!is_shell_place(r"\\nas\share"));
         assert!(!should_forward_to_explorer(r"C:\Windows"));
+    }
+
+    #[test]
+    fn aerofiles_exe_registration_is_recognized_and_disabled_cleanly() {
+        let root = format!(r"Software\aerofiles-test-{}\Classes", std::process::id());
+        enable(r"D:\Explorador Rust\AeroFiles\AeroFiles.exe", &root).unwrap();
+        assert!(is_enabled(&root));
+        assert_eq!(registered_exe(&root), Some(std::path::PathBuf::from(r"D:\Explorador Rust\AeroFiles\AeroFiles.exe")));
+        assert!(other_folder_handler(&root).is_none());
+        disable(&root).unwrap();
+        assert!(!is_enabled(&root));
+        let _ = CURRENT_USER.remove_tree(format!(r"Software\aerofiles-test-{}", std::process::id()));
     }
 
     #[test]

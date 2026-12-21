@@ -10,24 +10,26 @@ use std::path::{Path, PathBuf};
 use crate::shortcut;
 
 /// The name Velopack gives the shortcuts (the package title).
-const LINK: &str = "rustyfiles.lnk";
+const LINKS: [&str; 2] = ["AeroFiles.lnk", "rustyfiles.lnk"];
 
-/// The places rustyfiles' shortcuts are kept in: the Start menu's programs, the desktop, the taskbar's pins.
+/// The places AeroFiles' shortcuts are kept in: the Start menu's programs, the desktop, the taskbar's pins.
 pub fn candidates() -> Vec<PathBuf> {
     let mut out = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
-        out.push(appdata.join(r"Microsoft\Windows\Start Menu\Programs").join(LINK));
-        out.push(appdata.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar").join(LINK));
-    }
-    if let Some(desktop) = crate::desktop::items::user_desktop_dir() {
-        out.push(desktop.join(LINK));
+    for link in LINKS {
+        if let Some(appdata) = std::env::var_os("APPDATA").map(PathBuf::from) {
+            out.push(appdata.join(r"Microsoft\Windows\Start Menu\Programs").join(link));
+            out.push(appdata.join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar").join(link));
+        }
+        if let Some(desktop) = crate::desktop::items::user_desktop_dir() {
+            out.push(desktop.join(link));
+        }
     }
     out
 }
 
-/// Whether a shortcut's target is rustyfiles' program.
+/// Whether a shortcut's target is AeroFiles' program.
 fn points_at_us(target: &str) -> bool {
-    Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("rustyfiles.exe"))
+    Path::new(target).file_name().is_some_and(|n| n.eq_ignore_ascii_case("AeroFiles.exe") || n.eq_ignore_ascii_case("rustyfiles.exe"))
 }
 
 /// The icon (`path`, index) a shortcut should have for the choice `wanted` (`None`: the program's own, an empty location).
