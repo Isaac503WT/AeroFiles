@@ -534,7 +534,7 @@ impl ImageCache {
     /// Icon at an explicit pixel size (e.g. Grid/Cards/Desktop tiles when content thumbnails are off).
     pub fn icon_sized(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         // A configured theme folder outranks a pack, as it does in `thumbnail_as`.
-        if let Some(f) = crate::themes::icon_file(e.is_dir(), crate::icons::icon_ext(e), shell_own_picture(e)) {
+        if let Some(f) = crate::themes::icon_file_named(e.is_dir(), &e.name, crate::icons::icon_ext(e), shell_own_picture(e)) {
             return self.theme_icon(f, size, cx);
         }
         match self.themed_picture_async(dir, e, false, size, cx) {
@@ -549,7 +549,7 @@ impl ImageCache {
     /// Shell (or theme-folder) icon, without any freedesktop-pack work.
     fn native_icon(&mut self, dir: &Path, e: &Entry, size: u32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let ext = crate::icons::icon_ext(e);
-        if let Some(f) = crate::themes::icon_file(e.is_dir(), ext, shell_own_picture(e)) {
+        if let Some(f) = crate::themes::icon_file_named(e.is_dir(), &e.name, ext, shell_own_picture(e)) {
             return self.theme_icon(f, size, cx);
         }
         // an SFTP item: its type's icon, from a local stand-in (its address is a web one to the shell: a globe, which went into the
@@ -983,7 +983,7 @@ impl ImageCache {
         // The theme folder's picture for what has no content picture (a folder too: the theme's folder wins over its preview).
         let ext = crate::icons::icon_ext(e);
         if !sure_thumb
-            && let Some(f) = crate::themes::icon_file(e.is_dir(), ext, shell_own_picture(e))
+            && let Some(f) = crate::themes::icon_file_named(e.is_dir(), &e.name, ext, shell_own_picture(e))
         {
             return self.theme_icon(f, size, cx);
         }

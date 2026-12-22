@@ -30,12 +30,25 @@ pub const COLOR_KEYS: &[&str] = &[
     "danger",
 ];
 
-/// Official AeroFiles built-in theme name (embedded from `themes/aero/theme.toml`).
+/// Official AeroFiles built-in theme names (embedded from `themes/aero*`).
 pub const BUILTIN_AERO: &str = "Aero";
+pub const BUILTIN_AERO_OLED: &str = "Aero OLED";
+pub const BUILTIN_AERO_SUNSET: &str = "Aero Sunset";
 const BUILTIN_AERO_TOML: &str = include_str!("../../../themes/aero/theme.toml");
+const BUILTIN_AERO_OLED_TOML: &str = include_str!("../../../themes/aero-oled/theme.toml");
+const BUILTIN_AERO_SUNSET_TOML: &str = include_str!("../../../themes/aero-sunset/theme.toml");
+
+pub fn is_builtin_aero(name: &str) -> bool {
+    matches!(name, BUILTIN_AERO | BUILTIN_AERO_OLED | BUILTIN_AERO_SUNSET)
+}
 
 const BUILTIN_AERO_ICONS: &[(&str, &str)] = &[
     ("folder", include_str!("../../../themes/aero/icons/folder.svg")),
+    ("folder-code", include_str!("../../../themes/aero/icons/folder-code.svg")),
+    ("folder-downloads", include_str!("../../../themes/aero/icons/folder-downloads.svg")),
+    ("folder-docs", include_str!("../../../themes/aero/icons/folder-docs.svg")),
+    ("folder-media", include_str!("../../../themes/aero/icons/folder-media.svg")),
+    ("folder-git", include_str!("../../../themes/aero/icons/folder-git.svg")),
     ("file", include_str!("../../../themes/aero/icons/file.svg")),
     ("pdf", include_str!("../../../themes/aero/icons/pdf.svg")),
     ("zip", include_str!("../../../themes/aero/icons/zip.svg")),
@@ -50,6 +63,18 @@ const BUILTIN_AERO_ICONS: &[(&str, &str)] = &[
     ("mp4", include_str!("../../../themes/aero/icons/mp4.svg")),
     ("exe", include_str!("../../../themes/aero/icons/exe.svg")),
 ];
+
+/// Map well-known folder names to semantic Aero icon keys.
+pub fn folder_icon_key(name: &str) -> Option<&'static str> {
+    match name.trim().to_lowercase().as_str() {
+        ".git" | ".github" => Some("folder-git"),
+        "src" | "crates" | "node_modules" | "packages" | "lib" | "scripts" | "tools" => Some("folder-code"),
+        "descargas" | "downloads" => Some("folder-downloads"),
+        "docs" | "documentos" | "documents" => Some("folder-docs"),
+        "imágenes" | "imagenes" | "pictures" | "música" | "musica" | "music" | "vídeos" | "videos" | "media" | "assets" => Some("folder-media"),
+        _ => None,
+    }
+}
 
 const BUILTIN_AERO_ICON_ALIASES: &[(&str, &str)] = &[
     ("rar", "zip"), ("7z", "zip"), ("tar", "zip"), ("gz", "zip"),
@@ -84,13 +109,15 @@ fn builtin_aero_icons_map() -> HashMap<String, PathBuf> {
 }
 
 fn builtin_theme(name: &str) -> Option<Theme> {
-    if name == BUILTIN_AERO {
-        let parsed = parse(BUILTIN_AERO_TOML).ok()?;
-        let icons = builtin_aero_icons_map();
-        Some(Theme { name: BUILTIN_AERO.to_string(), icons, ..parsed })
-    } else {
-        None
-    }
+    let toml = match name {
+        BUILTIN_AERO => BUILTIN_AERO_TOML,
+        BUILTIN_AERO_OLED => BUILTIN_AERO_OLED_TOML,
+        BUILTIN_AERO_SUNSET => BUILTIN_AERO_SUNSET_TOML,
+        _ => return None,
+    };
+    let parsed = parse(toml).ok()?;
+    let icons = builtin_aero_icons_map();
+    Some(Theme { name: name.to_string(), icons, ..parsed })
 }
 
 const ICON_EXTS: &[&str] = &["png", "svg", "ico"];
@@ -115,9 +142,13 @@ pub fn dir() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("themes"))
 }
 
-/// The theme folders there, by name (with the built-in Aero theme always listed first).
+/// The theme folders there, by name (with the built-in Aero themes always listed first).
 pub fn list() -> Vec<String> {
-    let mut v: Vec<String> = vec![BUILTIN_AERO.to_string()];
+    let mut v: Vec<String> = vec![
+        BUILTIN_AERO.to_string(),
+        BUILTIN_AERO_OLED.to_string(),
+        BUILTIN_AERO_SUNSET.to_string(),
+    ];
     if let Some(d) = dir() {
         let mut disk: Vec<String> = std::fs::read_dir(d)
             .into_iter()
@@ -126,7 +157,7 @@ pub fn list() -> Vec<String> {
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .map(|e| e.file_name().to_string_lossy().into_owned())
             // (a store install unpacks into `.<id>.<pid>.install` first: one left by a crash is not a theme)
-            .filter(|n| !n.starts_with('.') && n != BUILTIN_AERO)
+            .filter(|n| !n.starts_with('.') && !is_builtin_aero(n))
             .collect();
         disk.sort_by_key(|s| s.to_lowercase());
         v.extend(disk);
@@ -318,8 +349,23 @@ fn field<'a>(p: &'a mut Palette, key: &str) -> Option<&'a mut Hsla> {
     })
 }
 
+/// The theme's picture for an item: checks semantic folder name first when `is_dir`,
+/// then extension, then generic file/folder icon.
+pub fn icon_file_named(is_dir: bool, name: &str, ext: &str, own_picture: bool) -> Option<PathBuf> {
+    let t = current()?;
+    if is_dir {
+        if let Some(key) = folder_icon_key(name) {
+            if let Some(p) = t.icons.get(key) {
+                return Some(p.clone());
+            }
+        }
+    }
+    pick_icon(&t.icons, is_dir, ext, own_picture)
+}
+
 /// The theme's picture for an item: a folder's, its extension's, or (for a file without a picture of its own, such as a
 /// program's) the theme's picture for every file.
+#[allow(dead_code)]
 pub fn icon_file(is_dir: bool, ext: &str, own_picture: bool) -> Option<PathBuf> {
     let t = current()?;
     pick_icon(&t.icons, is_dir, ext, own_picture)
@@ -424,13 +470,21 @@ accent = \"#4CC3FF\"
 
     #[test]
     fn builtin_aero_theme_has_dark_and_light_palettes() {
-        let t = builtin_theme(BUILTIN_AERO).expect("built-in Aero theme should parse");
-        assert_eq!(t.name, BUILTIN_AERO);
-        assert!(t.has_both_palettes());
-        assert_eq!(t.dark.len(), COLOR_KEYS.len());
-        assert_eq!(t.light.len(), COLOR_KEYS.len());
+        for name in [BUILTIN_AERO, BUILTIN_AERO_OLED, BUILTIN_AERO_SUNSET] {
+            let t = builtin_theme(name).expect("built-in Aero theme should parse");
+            assert_eq!(t.name, name);
+            assert!(t.has_both_palettes());
+            assert_eq!(t.dark.len(), COLOR_KEYS.len());
+            assert_eq!(t.light.len(), COLOR_KEYS.len());
+        }
         assert!(list().first().is_some_and(|n| n == BUILTIN_AERO));
-        assert!(BUILTIN_AERO_ICONS.len() >= 14);
+        assert_eq!(folder_icon_key(".git"), Some("folder-git"));
+        assert_eq!(folder_icon_key("crates"), Some("folder-code"));
+        assert_eq!(folder_icon_key("Descargas"), Some("folder-downloads"));
+        assert_eq!(folder_icon_key("docs"), Some("folder-docs"));
+        assert_eq!(folder_icon_key("Imágenes"), Some("folder-media"));
+        assert_eq!(folder_icon_key("random"), None);
+        assert!(BUILTIN_AERO_ICONS.len() >= 19);
         assert!(BUILTIN_AERO_ICONS.iter().all(|(_, svg)| svg.contains("<svg")));
         assert!(BUILTIN_AERO_ICON_ALIASES.iter().all(|(_, target)| BUILTIN_AERO_ICONS.iter().any(|(s, _)| s == target)));
     }

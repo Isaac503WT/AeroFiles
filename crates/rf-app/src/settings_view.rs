@@ -4121,7 +4121,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .chain(themes.iter().cloned())
                 .map(|name| {
                     let label = if name.is_empty() { none.clone() } else { name.clone() };
-                    let is_aero = name == crate::themes::BUILTIN_AERO;
+                    let is_aero = crate::themes::is_builtin_aero(&name);
                     let choice = Choice::new(label, name == cur_theme, move |_, cx| {
                         let n = name.clone();
                         crate::theme_bundle::select(n, cx)

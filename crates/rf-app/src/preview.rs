@@ -1699,19 +1699,67 @@ impl Preview {
             None
         } else {
             let path2 = path.clone();
+            let path_sha = path.clone();
             Some(
-                div()
-                    .id("hash-btn")
-                    .px_3()
-                    .py_1p5()
-                    .rounded(theme::RADIUS_SM)
-                    .bg(p.hover)
-                    .hover(|s| s.bg(p.pressed))
-                    .cursor_pointer()
-                    .text_sm()
-                    .child(t!("Hash hesapla (MD5, SHA…)"))
-                    // (the hashes open in Properties, on their own page: in the pane they squeezed the preview)
-                    .on_click(cx.listener(move |this, _, _, cx| crate::properties_view::open_hashes(path2.clone(), this.images.clone(), cx)))
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        div()
+                            .id("sha256-copy-btn")
+                            .flex_1()
+                            .px_3()
+                            .py_1p5()
+                            .rounded(theme::RADIUS_SM)
+                            .bg(p.accent.opacity(0.14))
+                            .border_1()
+                            .border_color(p.accent.opacity(0.38))
+                            .hover(|s| s.bg(p.accent.opacity(0.24)))
+                            .cursor_pointer()
+                            .text_sm()
+                            .text_color(p.accent)
+                            .text_center()
+                            .child("Copiar SHA-256")
+                            .on_click(move |_, _, cx| {
+                                let target = path_sha.clone();
+                                let task = cx.background_executor().spawn(async move {
+                                    use sha2::Digest as _;
+                                    let mut file = std::fs::File::open(&target).ok()?;
+                                    let mut hasher = sha2::Sha256::new();
+                                    let mut buf = [0u8; 64 * 1024];
+                                    loop {
+                                        let n = std::io::Read::read(&mut file, &mut buf).ok()?;
+                                        if n == 0 {
+                                            break;
+                                        }
+                                        hasher.update(&buf[..n]);
+                                    }
+                                    Some(format!("{:x}", hasher.finalize()))
+                                });
+                                cx.spawn(async move |cx| {
+                                    if let Some(hex) = task.await {
+                                        let _ = cx.update(|cx| {
+                                            cx.write_to_clipboard(ClipboardItem::new_string(hex));
+                                        });
+                                    }
+                                })
+                                .detach();
+                            }),
+                    )
+                    .child(
+                        div()
+                            .id("hash-btn")
+                            .px_3()
+                            .py_1p5()
+                            .rounded(theme::RADIUS_SM)
+                            .bg(p.hover)
+                            .hover(|s| s.bg(p.pressed))
+                            .cursor_pointer()
+                            .text_sm()
+                            .child(t!("Hash hesapla (MD5, SHA…)"))
+                            // (the hashes open in Properties, on their own page: in the pane they squeezed the preview)
+                            .on_click(cx.listener(move |this, _, _, cx| crate::properties_view::open_hashes(path2.clone(), this.images.clone(), cx))),
+                    )
                     .into_any_element(),
             )
         };
