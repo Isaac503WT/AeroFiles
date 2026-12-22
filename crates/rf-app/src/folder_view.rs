@@ -11274,12 +11274,36 @@ impl FolderView {
                             div()
                                 .w(px(DL_BAR))
                                 .flex_shrink_0()
-                                .h(px(if cloud_mount { 24. } else { 14. }))
+                                .h(px(if cloud_mount && crate::gdrive::cached_gdrive_quota().is_none() { 24. } else { 14. }))
                                 .when(!cloud_mount, |bar| bar.bg(p.pressed).child(div().h_full().bg(bar_color).w(relative(frac))))
-                                .when(cloud_mount, |bar| bar.text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın"))),
+                                .when(cloud_mount, |bar| {
+                                    crate::gdrive::ensure_gdrive_quota_async(cx);
+                                    if let Some(q) = crate::gdrive::cached_gdrive_quota() {
+                                        let qfrac = q.used_fraction();
+                                        bar.bg(p.pressed).child(div().h_full().bg(if qfrac > 0.9 { p.danger } else { p.accent }).w(relative(qfrac.max(0.01))))
+                                    } else {
+                                        bar.text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın"))
+                                    }
+                                }),
                         )
-                        .child(sized(if !cloud_mount && d.total > 0 { format::size(d.total) } else { String::new() }))
-                        .child(sized(if !cloud_mount && d.total > 0 { format::size(d.free) } else { String::new() }).text_color(p.text_secondary))
+                        .child(sized({
+                            if !cloud_mount && d.total > 0 {
+                                format::size(d.total)
+                            } else if cloud_mount {
+                                crate::gdrive::cached_gdrive_quota().map(|q| format::size(q.total)).unwrap_or_default()
+                            } else {
+                                String::new()
+                            }
+                        }))
+                        .child(sized({
+                            if !cloud_mount && d.total > 0 {
+                                format::size(d.free)
+                            } else if cloud_mount {
+                                crate::gdrive::cached_gdrive_quota().map(|q| format::size(q.free)).unwrap_or_default()
+                            } else {
+                                String::new()
+                            }
+                        }).text_color(p.text_secondary))
                         .child(div().w(px(DL_FS)).flex_shrink_0().pl_2().whitespace_nowrap().text_color(p.text_secondary).child(d.fs.clone()))
                         // where the space goes, as its own tab, as on the card
                         .child(
@@ -11312,6 +11336,24 @@ impl FolderView {
                 );
                 continue;
             }
+            let cloud_quota = if cloud_mount {
+                crate::gdrive::ensure_gdrive_quota_async(cx);
+                crate::gdrive::cached_gdrive_quota()
+            } else {
+                None
+            };
+            let display_frac = cloud_quota.map(|q| q.used_fraction()).unwrap_or(frac);
+            let has_quota_bar = !cloud_mount || cloud_quota.is_some();
+            let quota_text = if let Some(q) = cloud_quota {
+                crate::rtl::capacity_line(&format::size(q.free), t!("boş"), &format::size(q.total))
+            } else if cloud_mount {
+                t!("Bulut kotası için Google One’a bakın").to_string()
+            } else if d.total > 0 {
+                crate::rtl::capacity_line(&format::size(d.free), t!("boş"), &format::size(d.total))
+            } else {
+                String::new()
+            };
+            let bar_color_q = if display_frac > 0.9 { p.danger } else { bar_color };
             drive_cards[slot].push(
                 card(("drive", i).into())
                     .min_w_0()
@@ -11341,13 +11383,13 @@ impl FolderView {
                                             .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
                                             .child(full)
                                     })
-                                    .when(!cloud_mount, |tile| tile.child(
+                                    .when(has_quota_bar, |tile| tile.child(
                                         div()
                                             .h(px(6.))
                                             .w_full()
                                             .rounded_full()
                                             .bg(p.pressed)
-                                            .child(div().h_full().rounded_full().bg(bar_color).w(relative(frac))),
+                                            .child(div().h_full().rounded_full().bg(bar_color_q).w(relative(display_frac.max(if cloud_quota.is_some() { 0.01 } else { 0.0 })))),
                                     ))
                                     // free of total, and how full in per cent at the right (a Discord request: the card had room for it)
                                     .child(
@@ -11359,8 +11401,8 @@ impl FolderView {
                                             .whitespace_nowrap()
                                             .text_xs()
                                             .text_color(p.text_secondary)
-                                            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(if cloud_mount { t!("Bulut kotası için Google One’a bakın").to_string() } else if d.total > 0 { crate::rtl::capacity_line(&format::size(d.free), t!("boş"), &format::size(d.total)) } else { String::new() }))
-                                            .when(!cloud_mount && d.total > 0, |r| r.child(div().flex_shrink_0().child(format!("{}%", (frac * 100.).round() as u32)))),
+                                            .child(div().min_w_0().overflow_hidden().text_ellipsis().child(quota_text))
+                                            .when(cloud_quota.is_some() || (!cloud_mount && d.total > 0), |r| r.child(div().flex_shrink_0().child(format!("{}%", (display_frac * 100.).round() as u32)))),
                                     ),
                             )
                             // where the space goes, as its own tab (the card itself opens the drive)

@@ -21,7 +21,7 @@ struct Snapshot {
     loading: bool,
     has_rclone: bool,
     has_winfsp: bool,
-    remotes: Vec<(CloudRemote, Option<char>, bool)>, // (remote, mounted_letter, autostart_enabled)
+    remotes: Vec<(CloudRemote, Option<char>, bool, Option<gdrive::CloudQuota>)>, // (remote, mounted_letter, autostart_enabled, quota)
 }
 
 fn state() -> &'static Mutex<Snapshot> {
@@ -47,7 +47,8 @@ fn collect_snapshot() -> Snapshot {
                     })
                     .map(|(l, _)| *l);
                 let auto = gdrive::is_autostart_enabled(&r.name);
-                (r, letter, auto)
+                let quota = gdrive::fetch_remote_quota(&r.name);
+                (r, letter, auto, quota)
             })
             .collect()
     } else {
@@ -227,7 +228,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             button("cloud-empty-gdrive", p, "Conectar Google Drive", |_, _| gdrive::connect_wizard()),
         ));
     } else {
-        for (idx, (remote, mounted_letter, autostart)) in snap.remotes.iter().enumerate() {
+        for (idx, (remote, mounted_letter, autostart, quota)) in snap.remotes.iter().enumerate() {
             let r_name = remote.name.clone();
             let vol = remote.default_volname();
             let logo = if remote.is_google_drive() { gdrive::logo_image(32) } else { None };
@@ -235,6 +236,30 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                 Some(l) => format!("{} · Montado en {l}:\\", remote.provider_label()),
                 None => format!("{} · Remoto \"{}\" · Listo para montar", remote.provider_label(), remote.name),
             };
+            let quota_line = quota.map(|q| {
+                let frac = q.used_fraction();
+                let pct = (frac * 100.).round() as u32;
+                let bar_color = if frac > 0.9 { p.danger } else { p.accent };
+                let label = format!(
+                    "{} libres de {} ({}% usado)",
+                    rf_core::format::size(q.free),
+                    rf_core::format::size(q.total),
+                    pct
+                );
+                v_flex()
+                    .w_full()
+                    .gap(px(4.))
+                    .pt(px(4.))
+                    .child(
+                        div()
+                            .h(px(4.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(p.pressed)
+                            .child(div().h_full().rounded_full().bg(bar_color).w(relative(frac.max(0.01)))),
+                    )
+                    .child(div().text_xs().text_color(p.text_tertiary).child(label))
+            });
             let mount_btn = match mounted_letter {
                 Some(_) => {
                     let id = SharedString::from(format!("cloud-unmount-{idx}"));
@@ -260,7 +285,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             let auto_switch = switch(auto_id, p, auto_on, move |_, cx| {
                 gdrive::set_autostart(rn_auto.clone(), vl_auto.clone(), !auto_on);
                 let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
-                if let Some(item) = s.remotes.iter_mut().find(|(rr, _, _)| rr.name == rn_auto) {
+                if let Some(item) = s.remotes.iter_mut().find(|(rr, _, _, _)| rr.name == rn_auto) {
                     item.2 = !auto_on;
                 }
                 drop(s);
@@ -293,7 +318,8 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                                     .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child(vol.clone()))
                                     .when(mounted_letter.is_some(), |d| d.child(status_pill(p, true, "Activa", ""))),
                             )
-                            .child(div().text_xs().text_color(p.text_secondary).child(subtitle)),
+                            .child(div().text_xs().text_color(p.text_secondary).child(subtitle))
+                            .when_some(quota_line, |d, el| d.child(el)),
                     )
                     .child(
                         h_flex()

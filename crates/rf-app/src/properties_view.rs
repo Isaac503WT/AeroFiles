@@ -1447,7 +1447,21 @@ impl PropsView {
             ],
         )];
         out.push(if cloud_mount {
-            card(p, vec![div().py(px(7.)).text_sm().text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element()])
+            if let Some(q) = crate::gdrive::cached_gdrive_quota() {
+                let qfrac = q.used_fraction();
+                let qused_color = if qfrac > 0.9 { p.danger } else { p.accent };
+                card(
+                    p,
+                    vec![
+                        h_flex().gap_3().py(px(7.)).text_sm().items_center().child(swatch(qused_color)).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Kullanılan alan"))).child(bytes(q.used)).into_any_element(),
+                        h_flex().gap_3().py(px(7.)).text_sm().items_center().child(swatch(p.hover).border_1().border_color(p.border)).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Boş alan"))).child(bytes(q.free)).into_any_element(),
+                        h_flex().gap_3().py(px(7.)).text_sm().items_center().child(div().size(px(12.))).child(div().w(px(120.)).text_color(p.text_secondary).child(t!("Kapasite"))).child(bytes(q.total)).into_any_element(),
+                        div().h(px(6.)).w_full().rounded_full().bg(p.pressed).child(div().h_full().rounded_full().bg(qused_color).w(relative(qfrac.max(0.01)))).into_any_element(),
+                    ],
+                )
+            } else {
+                card(p, vec![div().py(px(7.)).text_sm().text_color(p.text_secondary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element()])
+            }
         } else { card(
             p,
             vec![

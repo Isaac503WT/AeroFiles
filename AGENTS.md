@@ -46,14 +46,19 @@ Keep these invariants intact when making changes:
    - `is_our_command()` matches both `aerofiles` and `rustyfiles` (case-insensitive).
 8. **AeroCloud Multi-Cloud via `rclone` + `WinFsp` (`crates/rf-app/src/gdrive.rs`, `cloud_page.rs`, `places.rs`, `brand.rs`, `workspace.rs`):**
    - Sidebar **Cloud** section shows **Google Drive** with its official 4-color SVG logo (reusing `brand::render_svg_image`) plus any mounted `FUSE-*` (`rclone mount`) virtual volume (`places::matches_rclone_mount`).
-   - Dedicated Settings category **`Cat::Cloud`** / **`Sub::Cloud`** / **`Page::Cloud`** (`--settings=cloud`, visible in clean mode) shows live `rclone` & `WinFsp` status badges, connected remotes with Mount/Unmount and per-remote Windows Startup auto-mount toggle (`AeroFiles-GoogleDrive.lnk` / `AeroFiles-Cloud-<name>.lnk`), and 6 one-click provider cards (Google Drive, Dropbox, MEGA, OneDrive, Nextcloud/WebDAV, SFTP).
+   - Dedicated Settings category **`Cat::Cloud`** / **`Sub::Cloud`** / **`Page::Cloud`** (`--settings=cloud`, visible in clean mode) shows live `rclone` & `WinFsp` status badges, connected remotes with real storage quota (`rclone about --json` cached in `gdrive::cached_gdrive_quota` and rendered in *Cloud*, *Home*, sidebar, and *Properties*), Mount/Unmount and per-remote Windows Startup auto-mount toggle (`AeroFiles-GoogleDrive.lnk` / `AeroFiles-Cloud-<name>.lnk`), and 6 one-click provider cards (Google Drive, Dropbox, MEGA, OneDrive, Nextcloud/WebDAV, SFTP).
+   - `mount_args()` omits `--no-console` (removed in newer `rclone` releases), and `connect_provider_wizard()` uses `pick_unique_remote_name()` so clicking *Connect* never overwrites an existing remote.
    - Command Palette actions: `OpenCloudSettings`, `MountAllClouds`.
-9. **Official built-in `"Aero"` theme (`themes/aero/theme.toml`, `crates/rf-app/src/themes.rs`, `settings_view.rs`):**
-   - Embedded directly in the binary via `include_str!("../../../themes/aero/theme.toml")` with full `[dark]` (**Aero Midnight**) and `[light]` (**Aero Ice**) palettes. Always listed first and featured as `"AeroFiles"` in the Theme selector.
-10. **Clean repository identity (`.github/`):**
+9. **Official built-in `"Aero"` theme + embedded Aero Icons (`themes/aero/theme.toml`, `themes/aero/icons/*.svg`, `crates/rf-app/src/themes.rs`, `settings_view.rs`):**
+   - Embedded directly in the binary via `include_str!("../../../themes/aero/theme.toml")` with full `[dark]` (**Aero Midnight**) and `[light]` (**Aero Ice**) palettes plus 14 custom vector SVG icons (`folder`, `file`, `pdf`, `zip`, `md`, `rs`, `json`, `toml`, `js`, `py`, `png`, `mp3`, `mp4`, `exe` + extension aliases). Materialized to `<data>/themes/.aero-icons/` automatically when `Aero` is active.
+10. **AeroSpaces (`crates/rf-app/src/spaces.rs`, `workspace.rs`, `actions.rs`, `command_palette.rs`):**
+   - Arc/Zen-inspired named workspaces storing tab lists + optional dual-pane paths in `<config_dir>/aerospaces.json` (separate from `settings.toml`).
+   - Collapsible **Espacios** section in the sidebar above *Pinned* with `+` button, colored dot per space, click-to-restore, and right-click Update/Delete menu. Command Palette action: `SaveAeroSpace`.
+11. **Own GitHub identity & updater (`crates/rf-app/src/installer.rs`, `settings_view.rs`, `.github/`):**
+   - `installer::REPO`, `REPO_URL`, `ISSUES_URL`, `RELEASES_URL` all point to `https://github.com/Isaac503WT/AeroFiles`.
    - Removed upstream `FUNDING.yml` and legacy workflows (`badges`, `cache`, `fuzz`, `moderate`, `sign-test`, `virustotal`); `CODEOWNERS` points to `@Isaac503WT`.
-   - `ci.yml` runs Windows build + focused unit tests (`rf-i18n`, `rf-win`, `rf-app` including `themes::tests`, `gdrive::tests`, `places::google_drive_mount_tests`, `settings_nav::tests`, `settings_reset::tests`).
-   - `release.yml` builds and publishes **`AeroFiles-Portable-x64.zip`** on `v*` tags / manual dispatch.
+   - `ci.yml` runs Windows build + focused unit tests (`rf-i18n`, `rf-win`, `rf-app`).
+   - `release.yml` builds `rf-dialog` cdylib explicitly alongside `--bin` targets and publishes **`AeroFiles-Portable-x64.zip`** on `v*` tags / manual dispatch.
    - `settings_reset.rs` keeps `home_folded` and `show_experimental_settings` registered in `FIELD_NAMES` and `FIELDS_ON` so `every_field_is_on_a_page_or_kept_or_named` stays green.
 
 > **Maintenance rule:** Whenever a major feature or architectural change lands, update this `AGENTS.md` in the same session so future agents (OpenCode, Claude, Antigravity, Codex) always have an accurate map.

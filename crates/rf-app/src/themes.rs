@@ -34,10 +34,60 @@ pub const COLOR_KEYS: &[&str] = &[
 pub const BUILTIN_AERO: &str = "Aero";
 const BUILTIN_AERO_TOML: &str = include_str!("../../../themes/aero/theme.toml");
 
+const BUILTIN_AERO_ICONS: &[(&str, &str)] = &[
+    ("folder", include_str!("../../../themes/aero/icons/folder.svg")),
+    ("file", include_str!("../../../themes/aero/icons/file.svg")),
+    ("pdf", include_str!("../../../themes/aero/icons/pdf.svg")),
+    ("zip", include_str!("../../../themes/aero/icons/zip.svg")),
+    ("md", include_str!("../../../themes/aero/icons/md.svg")),
+    ("rs", include_str!("../../../themes/aero/icons/rs.svg")),
+    ("json", include_str!("../../../themes/aero/icons/json.svg")),
+    ("toml", include_str!("../../../themes/aero/icons/toml.svg")),
+    ("js", include_str!("../../../themes/aero/icons/js.svg")),
+    ("py", include_str!("../../../themes/aero/icons/py.svg")),
+    ("png", include_str!("../../../themes/aero/icons/png.svg")),
+    ("mp3", include_str!("../../../themes/aero/icons/mp3.svg")),
+    ("mp4", include_str!("../../../themes/aero/icons/mp4.svg")),
+    ("exe", include_str!("../../../themes/aero/icons/exe.svg")),
+];
+
+const BUILTIN_AERO_ICON_ALIASES: &[(&str, &str)] = &[
+    ("rar", "zip"), ("7z", "zip"), ("tar", "zip"), ("gz", "zip"),
+    ("jpg", "png"), ("jpeg", "png"), ("webp", "png"), ("svg", "png"), ("gif", "png"),
+    ("wav", "mp3"), ("flac", "mp3"), ("ogg", "mp3"),
+    ("mkv", "mp4"), ("mov", "mp4"), ("webm", "mp4"), ("avi", "mp4"),
+    ("ts", "js"), ("tsx", "js"), ("jsx", "js"),
+];
+
+fn builtin_aero_icons_map() -> HashMap<String, PathBuf> {
+    let mut map = HashMap::new();
+    let Some(base) = dir().map(|d| d.join(".aero-icons")) else {
+        return map;
+    };
+    let _ = std::fs::create_dir_all(&base);
+    for &(stem, svg) in BUILTIN_AERO_ICONS {
+        let p = base.join(format!("{stem}.svg"));
+        let needs_write = std::fs::read_to_string(&p).ok().as_deref() != Some(svg);
+        if needs_write {
+            let _ = std::fs::write(&p, svg);
+        }
+        if p.is_file() {
+            map.insert(stem.to_string(), p);
+        }
+    }
+    for &(alias, target) in BUILTIN_AERO_ICON_ALIASES {
+        if let Some(path) = map.get(target).cloned() {
+            map.insert(alias.to_string(), path);
+        }
+    }
+    map
+}
+
 fn builtin_theme(name: &str) -> Option<Theme> {
     if name == BUILTIN_AERO {
         let parsed = parse(BUILTIN_AERO_TOML).ok()?;
-        Some(Theme { name: BUILTIN_AERO.to_string(), ..parsed })
+        let icons = builtin_aero_icons_map();
+        Some(Theme { name: BUILTIN_AERO.to_string(), icons, ..parsed })
     } else {
         None
     }
@@ -380,5 +430,8 @@ accent = \"#4CC3FF\"
         assert_eq!(t.dark.len(), COLOR_KEYS.len());
         assert_eq!(t.light.len(), COLOR_KEYS.len());
         assert!(list().first().is_some_and(|n| n == BUILTIN_AERO));
+        assert!(BUILTIN_AERO_ICONS.len() >= 14);
+        assert!(BUILTIN_AERO_ICONS.iter().all(|(_, svg)| svg.contains("<svg")));
+        assert!(BUILTIN_AERO_ICON_ALIASES.iter().all(|(_, target)| BUILTIN_AERO_ICONS.iter().any(|(s, _)| s == target)));
     }
 }

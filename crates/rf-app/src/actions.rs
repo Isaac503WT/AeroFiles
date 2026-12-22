@@ -158,6 +158,7 @@ gpui_kit::actions!(
         GitFetch,
         OpenCloudSettings,
         MountAllClouds,
+        SaveAeroSpace,
     ]
 );
 

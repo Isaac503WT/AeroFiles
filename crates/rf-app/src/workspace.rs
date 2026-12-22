@@ -3412,6 +3412,88 @@ impl Workspace {
     }
 
     /// A tab for `loc` at the end of the strip, left in the background (no animation, the active tab stays).
+    fn capture_space_tabs(&self, cx: &App) -> Vec<crate::spaces::SpaceTab> {
+        self.tabs
+            .iter()
+            .filter_map(|t| {
+                let left = match t.left.read(cx).location() {
+                    Location::Path(p) => p.to_string_lossy().into_owned(),
+                    Location::Home => ":home:".to_string(),
+                    _ => return None,
+                };
+                let right = t.right.as_ref().and_then(|r| match r.read(cx).location() {
+                    Location::Path(p) => Some(p.to_string_lossy().into_owned()),
+                    Location::Home => Some(":home:".to_string()),
+                    _ => None,
+                });
+                Some(crate::spaces::SpaceTab { left, right })
+            })
+            .collect()
+    }
+
+    fn apply_aerospace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(tabs) = crate::spaces::activate(id) else { return };
+        if tabs.is_empty() {
+            return;
+        }
+        let to_loc = |s: &str| {
+            if s == ":home:" {
+                Location::Home
+            } else {
+                Location::Path(PathBuf::from(s))
+            }
+        };
+        let first = &tabs[0];
+        self.tabs[0].left.update(cx, |v, cx| v.navigate(to_loc(&first.left), cx));
+        self.active = 0;
+        self.tabs[0].right = None;
+        self.tabs[0].right_active = false;
+        while self.tabs.len() > 1 {
+            self.tabs.pop();
+        }
+        if let Some(r) = &first.right {
+            self.split_pane(true, window, cx);
+            if let Some(rv) = &self.tabs[0].right {
+                rv.update(cx, |v, cx| v.navigate(to_loc(r), cx));
+            }
+        }
+        for (i, st) in tabs.iter().enumerate().skip(1) {
+            self.open_tab(to_loc(&st.left), window, cx);
+            if let Some(r) = &st.right {
+                self.split_pane(true, window, cx);
+                if let Some(rv) = &self.tabs[i].right {
+                    rv.update(cx, |v, cx| v.navigate(to_loc(r), cx));
+                }
+            }
+        }
+        self.active = 0;
+        cx.notify();
+    }
+
+    fn prompt_save_aerospace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let tabs = self.capture_space_tabs(cx);
+        let ws = cx.entity().downgrade();
+        crate::prompt::show(
+            "Guardar AeroSpace",
+            Some(format!("Guarda las {} pestañas actuales (incluido panel doble) como un espacio de trabajo.", tabs.len())),
+            Some(("".to_string(), "Ej. Desarrollo, Nube, Personal".to_string())),
+            vec![
+                crate::prompt::Button::cancel(),
+                crate::prompt::Button::new("Guardar espacio", crate::prompt::Kind::Primary, move |text, _, cx| {
+                    let name = text.unwrap_or_default().trim().to_string();
+                    if name.is_empty() {
+                        return Err("Escribe un nombre para el espacio.".to_string());
+                    }
+                    crate::spaces::save_new(name, tabs.clone());
+                    let _ = ws.update(cx, |_, cx| cx.notify());
+                    Ok(())
+                }),
+            ],
+            window,
+            cx,
+        );
+    }
+
     pub(crate) fn add_quiet_tab(&mut self, loc: Location, window: &mut Window, cx: &mut Context<Self>) {
         let view = self.new_view(loc, window, cx);
         self.tabs.push(Tab::new(view));
@@ -8875,6 +8957,125 @@ impl Workspace {
             cx,
             &["user-home", "folder-home"],
         ));
+        // AeroSpaces: Arc/Zen-inspired named workspaces (saved tab groups + dual pane)
+        if !rail {
+            let (active_space_id, saved_spaces) = crate::spaces::snapshot();
+            let sp_folded = folded("spaces");
+            let sp_row_h = if self.sidebar_rail { 34. } else { 28. };
+            head = head.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .pr_1()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            self.sidebar_fold(header("Espacios"), "Espacios", "spaces", sp_folded, rail, p, cx),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .id("sb-space-add")
+                            .size(px(22.))
+                            .rounded(theme::RADIUS_SM)
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .hover(|s| s.bg(p.hover))
+                            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new("Guardar pestañas actuales como espacio").build(w, cx))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.prompt_save_aerospace(window, cx);
+                            }))
+                            .child(Icon::new(L::Plus).size(px(13.)).text_color(p.text_secondary)),
+                    ),
+            );
+            if !sp_folded {
+                if saved_spaces.is_empty() {
+                    head = head.child(
+                        div()
+                            .id("sb-space-empty")
+                            .w_full()
+                            .px(px(10.))
+                            .py(px(4.))
+                            .text_xs()
+                            .text_color(p.text_tertiary)
+                            .cursor_pointer()
+                            .hover(|s| s.text_color(p.text_secondary))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.prompt_save_aerospace(window, cx);
+                            }))
+                            .child("+ Guardar espacio actual"),
+                    );
+                } else {
+                    for (si, sp) in saved_spaces.into_iter().enumerate() {
+                        let is_active = active_space_id.as_deref() == Some(sp.id.as_str());
+                        let dot_color = crate::themes::parse_hex(&sp.color).unwrap_or(p.accent);
+                        let sp_id_click = sp.id.clone();
+                        let sp_id_menu = sp.id.clone();
+                        let sp_name_menu = sp.name.clone();
+                        let count = sp.tabs.len();
+                        let ws_weak = cx.entity().downgrade();
+                        head = head.child(
+                            h_flex()
+                                .id(("sb-space", si))
+                                .h(px(sp_row_h))
+                                .w_full()
+                                .px(px(10.))
+                                .gap_2()
+                                .items_center()
+                                .rounded(theme::RADIUS_SM)
+                                .cursor_pointer()
+                                .when(is_active, |d| d.bg(p.selection))
+                                .when(!is_active, |d| d.hover(|s| s.bg(p.hover)))
+                                .child(div().size(px(8.)).rounded_full().flex_shrink_0().bg(dot_color))
+                                .child(div().flex_1().min_w_0().text_sm().overflow_hidden().text_ellipsis().whitespace_nowrap().child(sp.name.clone()))
+                                .child(div().text_size(px(10.)).text_color(p.text_tertiary).child(format!("{count}")))
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.apply_aerospace(&sp_id_click, window, cx);
+                                }))
+                                .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                                    cx.stop_propagation();
+                                    let ws_u = ws_weak.clone();
+                                    let ws_d = ws_weak.clone();
+                                    let id_u = sp_id_menu.clone();
+                                    let id_d = sp_id_menu.clone();
+                                    let title = format!("Espacio \"{}\"", sp_name_menu);
+                                    crate::fluent_menu::show(
+                                        crate::fluent_menu::Menu {
+                                            quick: Vec::new(),
+                                            items: vec![
+                                                crate::fluent_menu::Item::action(
+                                                    format!("Actualizar {title} con pestañas actuales"),
+                                                    crate::fluent_menu::MenuIcon::Lucide(L::RefreshCw),
+                                                    move |_, cx| {
+                                                        let _ = ws_u.update(cx, |this, cx| {
+                                                            let tabs = this.capture_space_tabs(cx);
+                                                            crate::spaces::update_tabs(&id_u, tabs);
+                                                            cx.notify();
+                                                        });
+                                                    },
+                                                ),
+                                                crate::fluent_menu::Item::action(
+                                                    format!("Eliminar {title}"),
+                                                    crate::fluent_menu::MenuIcon::Lucide(L::Trash),
+                                                    move |_, cx| {
+                                                        crate::spaces::delete(&id_d);
+                                                        let _ = ws_d.update(cx, |_, cx| cx.notify());
+                                                    },
+                                                ),
+                                            ],
+                                        },
+                                        ev.position,
+                                        window,
+                                        cx,
+                                    );
+                                }),
+                        );
+                    }
+                }
+            }
+        }
         if !rail && explorer_look {
             head = head.child(div().mx_2().mt(px(if extra_compact { 4. } else { 8. })).mb(below_divider).h(px(1.)).flex_shrink_0().bg(section_divider));
         }
@@ -9132,7 +9333,29 @@ impl Workspace {
             // (the bar can be switched off, discussion 830; the numbers then stand alone under the name)
             let cloud_mount = crate::places::is_google_drive_mount(&d);
             let bar = if cloud_mount {
-                space_numbers.then(|| div().mt(px(2.)).text_xs().text_color(p.text_tertiary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element())
+                crate::gdrive::ensure_gdrive_quota_async(cx);
+                if let Some(q) = crate::gdrive::cached_gdrive_quota() {
+                    let qfrac = q.used_fraction();
+                    (bars || space_numbers).then(|| {
+                        let line = div()
+                            .mt(px(5.))
+                            .h(px(2.))
+                            .w_full()
+                            .rounded_full()
+                            .bg(p.pressed)
+                            .child(div().h_full().rounded_full().bg(if qfrac > 0.9 { p.danger } else { p.accent }).w(relative(qfrac.max(0.01))));
+                        if !space_numbers {
+                            return line.into_any_element();
+                        }
+                        v_flex()
+                            .w_full()
+                            .when(bars, |c| c.child(line))
+                            .child(div().mt(px(2.)).text_xs().text_color(p.text_tertiary).whitespace_nowrap().child(drive_space_text(q.total, q.free, free_numbers)))
+                            .into_any_element()
+                    })
+                } else {
+                    space_numbers.then(|| div().mt(px(2.)).text_xs().text_color(p.text_tertiary).child(t!("Bulut kotası için Google One’a bakın")).into_any_element())
+                }
             } else { (d.total > 0 && (bars || space_numbers)).then(|| {
                 let line = div()
                     .mt(px(5.))
@@ -12216,6 +12439,9 @@ impl Render for Workspace {
             }))
             .on_action(cx.listener(|_, _: &MountAllClouds, _, _| {
                 crate::gdrive::mount_all_configured();
+            }))
+            .on_action(cx.listener(|this, _: &SaveAeroSpace, window, cx| {
+                this.prompt_save_aerospace(window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoRecycleBin, window, cx| this.navigate(Location::RecycleBin, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| {

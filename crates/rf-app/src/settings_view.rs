@@ -7221,17 +7221,17 @@ fn download_update_now(cx: &mut App) {
     .detach();
 }
 
-const REPO_URL: &str = "https://github.com/gelenmedya/rustyfiles";
+const REPO_URL: &str = "https://github.com/Isaac503WT/AeroFiles";
 #[allow(dead_code)]
-const SITE_URL: &str = "https://rustyfiles.com";
+const SITE_URL: &str = "https://github.com/Isaac503WT/AeroFiles";
 #[allow(dead_code)]
-const DISCORD_URL: &str = "https://discord.gg/rustyfiles";
+const DISCORD_URL: &str = "https://github.com/Isaac503WT/AeroFiles/issues";
 #[allow(dead_code)]
-const REDDIT_URL: &str = "https://www.reddit.com/r/rustyfilesapp/";
+const REDDIT_URL: &str = "https://github.com/Isaac503WT/AeroFiles";
 #[allow(dead_code)]
-const ISSUES_URL: &str = "https://github.com/gelenmedya/rustyfiles/issues/new";
+const ISSUES_URL: &str = "https://github.com/Isaac503WT/AeroFiles/issues/new";
 #[allow(dead_code)]
-const RELEASES_URL: &str = "https://github.com/gelenmedya/rustyfiles/releases";
+const RELEASES_URL: &str = "https://github.com/Isaac503WT/AeroFiles/releases";
 
 /// The About page's top: the AeroFiles custom vector logo beside the brand name.
 fn about_wordmark(p: &Palette) -> AnyElement {
@@ -7328,7 +7328,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             L::Scale,
             "Licencia MIT y créditos",
             Some("Explorador ultrarrápido en Rust + GPUI con experiencia estilo Files. Basado en rustyfiles (© Gelen Medya, MIT License)."),
-            button("open-upstream", p, "GitHub Base", |_, _| open_url(REPO_URL)),
+            button("open-upstream", p, "GitHub", |_, _| open_url(REPO_URL)),
         ),
     ];
     if s.show_experimental_settings {

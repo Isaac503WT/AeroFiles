@@ -30,6 +30,97 @@ const GDRIVE_SVG: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 
   <path d="M73.4 26.5l-12.7-22c-.8-1.4-1.95-2.5-3.3-3.3L43.65 25 59.8 53h27.45c0-1.55-.4-3.1-1.2-4.5z" fill="#FFBA00"/>
 </svg>"##;
 
+/// Real storage quota reported by `rclone about <remote>: --json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CloudQuota {
+    pub total: u64,
+    pub used: u64,
+    pub free: u64,
+}
+
+impl CloudQuota {
+    /// Fraction of quota used in `[0.0, 1.0]`.
+    pub fn used_fraction(&self) -> f32 {
+        if self.total == 0 {
+            0.0
+        } else {
+            (self.used as f64 / self.total as f64).clamp(0.0, 1.0) as f32
+        }
+    }
+}
+
+/// Parse `rclone about <remote>: --json` output into a [`CloudQuota`].
+pub fn parse_about_json(json: &str) -> Option<CloudQuota> {
+    let val: serde_json::Value = serde_json::from_str(json).ok()?;
+    let total = val.get("total")?.as_u64()?;
+    if total == 0 {
+        return None;
+    }
+    let free = val.get("free").and_then(|v| v.as_u64());
+    let used = val.get("used").and_then(|v| v.as_u64());
+    let (used, free) = match (used, free) {
+        (Some(u), Some(f)) => (u, f),
+        (Some(u), None) => (u, total.saturating_sub(u)),
+        (None, Some(f)) => (total.saturating_sub(f), f),
+        (None, None) => return None,
+    };
+    Some(CloudQuota { total, used, free })
+}
+
+/// Query real storage quota for `remote` (blocking; call off the UI thread).
+pub fn fetch_remote_quota(remote: &str) -> Option<CloudQuota> {
+    let exe = rclone_exe()?;
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["about", &format!("{remote}:"), "--json"]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    parse_about_json(&String::from_utf8_lossy(&out.stdout))
+}
+
+static GDRIVE_QUOTA_CACHE: OnceLock<std::sync::Mutex<Option<CloudQuota>>> = OnceLock::new();
+static GDRIVE_QUOTA_LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Return the last cached Google Drive quota, if fetched.
+pub fn cached_gdrive_quota() -> Option<CloudQuota> {
+    *GDRIVE_QUOTA_CACHE
+        .get_or_init(|| std::sync::Mutex::new(None))
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+/// Refresh cached Google Drive quota once in the background and redraw windows when ready.
+pub fn ensure_gdrive_quota_async(cx: &mut App) {
+    use std::sync::atomic::Ordering::SeqCst;
+    if cached_gdrive_quota().is_some() || GDRIVE_QUOTA_LOADING.swap(true, SeqCst) {
+        return;
+    }
+    let task = cx.background_executor().spawn(async move {
+        let remotes = list_drive_remotes();
+        let target = remotes.first().cloned().unwrap_or_else(|| "gdrive".to_string());
+        fetch_remote_quota(&target)
+    });
+    cx.spawn(async move |cx| {
+        let q = task.await;
+        if let Some(quota) = q {
+            *GDRIVE_QUOTA_CACHE
+                .get_or_init(|| std::sync::Mutex::new(None))
+                .lock()
+                .unwrap_or_else(|e| e.into_inner()) = Some(quota);
+            let _ = cx.update(|cx| cx.refresh_windows());
+        }
+        GDRIVE_QUOTA_LOADING.store(false, SeqCst);
+    })
+    .detach();
+}
+
 /// A configured `rclone` remote entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CloudRemote {
@@ -577,8 +668,8 @@ pub fn context_items() -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_drive_remotes, is_gdrive_entry, logo_image, mount_args, parse_all_remotes, pick_free_drive_letter,
-        pick_unique_remote_name, safe_remote_token, startup_shortcut_path,
+        find_drive_remotes, is_gdrive_entry, logo_image, mount_args, parse_about_json, parse_all_remotes,
+        pick_free_drive_letter, pick_unique_remote_name, safe_remote_token, startup_shortcut_path,
     };
     use std::path::Path;
 
@@ -648,6 +739,24 @@ mod tests {
         assert_eq!(pick_unique_remote_name("dropbox", &existing), "dropbox");
         assert_eq!(pick_unique_remote_name("gdrive", &existing), "gdrive-3");
         assert_eq!(pick_unique_remote_name("GDRIVE", &[]), "GDRIVE");
+    }
+
+    #[test]
+    fn parses_rclone_about_quota_json() {
+        let full = r#"{"total": 5497558138880, "used": 1311774766, "trashed": 191243431, "other": 67409966287, "free": 5428836397827}"#;
+        let q = parse_about_json(full).expect("valid about json");
+        assert_eq!(q.total, 5497558138880);
+        assert_eq!(q.used, 1311774766);
+        assert_eq!(q.free, 5428836397827);
+        assert!(q.used_fraction() >= 0.0 && q.used_fraction() < 0.01);
+
+        let partial = r#"{"total": 1000, "free": 250}"#;
+        let qp = parse_about_json(partial).expect("partial about json");
+        assert_eq!(qp.used, 750);
+        assert!((qp.used_fraction() - 0.75).abs() < 0.001);
+
+        assert!(parse_about_json(r#"{"total": 0}"#).is_none());
+        assert!(parse_about_json("not json").is_none());
     }
 
     #[test]
