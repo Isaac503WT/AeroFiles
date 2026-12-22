@@ -40,11 +40,23 @@ jobs:
           }
 
       - name: Build release binaries
-        run: cargo build --release -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated -p rf-dialog
+        shell: pwsh
+        run: |
+          cargo build --release -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build --release -p rf-dialog
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Package AeroFiles-Portable-x64.zip
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($bin in @('rustyfiles.exe', 'directlook.exe', 'rustyfiles-elevated.exe', 'rustyfiles_dialog.dll')) {
+            $path = "target/release/$bin"
+            if (-not (Test-Path $path)) {
+              throw "Missing release artifact: $path"
+            }
+          }
           $stage = "dist/AeroFiles"
           New-Item -ItemType Directory -Force -Path $stage | Out-Null
           Copy-Item "target/release/rustyfiles.exe" "$stage/AeroFiles.exe"
@@ -55,6 +67,7 @@ jobs:
           Copy-Item "LICENSE" "$stage/LICENSE"
           Copy-Item "README.md" "$stage/README.md"
           Set-Content -Path "$stage/.aerofiles-portable" -Value "portable=1" -Encoding ASCII
+          Get-ChildItem $stage | Select-Object Name, Length | Format-Table -AutoSize
           New-Item -ItemType Directory -Force -Path "dist/out" | Out-Null
           Compress-Archive -Path "$stage" -DestinationPath "dist/out/AeroFiles-Portable-x64.zip" -Force
           Get-Item "dist/out/AeroFiles-Portable-x64.zip" | Format-List Name, Length
