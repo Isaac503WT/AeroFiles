@@ -13,7 +13,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
 /// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
-pub const AEROFILES_VERSION: &str = "0.3.0";
+pub const AEROFILES_VERSION: &str = "0.3.1";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -1224,8 +1224,8 @@ mod tests {
         assert_eq!(setup_tag, "v0.4.0");
         assert!(setup_url.ends_with("AeroFiles-Setup-x64.exe"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.3.1", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.3.0", AEROFILES_VERSION));
-        assert!(!newer_than_waiting("v0.2.0", AEROFILES_VERSION));
 
         let draft = r#"{"tag_name": "v9.9.9", "draft": true}"#;
         assert!(parse_latest_github_release(draft).is_none());
