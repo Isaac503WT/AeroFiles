@@ -1,10 +1,10 @@
-# Aero: official built-in theme for AeroFiles.
+﻿# Aero: official built-in theme for AeroFiles.
 # Dark: "Aero Midnight" (deep slate-navy with bright Aero cyan accent).
 # Light: "Aero Ice" (clean frost-blue surfaces with crisp sky-blue accent).
 
 [dark]
 window_bg = "#0B1220"
-titlebar_bg = "#0B1220"
+$100"
 sidebar_bg = "#0B1220"
 content_bg = "#090F1B"
 card_bg = "#121E33"
@@ -22,12 +22,12 @@ hover = "#FFFFFF12"
 pressed = "#FFFFFF20"
 selection = "#38BDF838"
 selection_border = "#38BDF8"
-tab_active = "#090F1B"
+$126"
 danger = "#FB7185"
 
 [light]
 window_bg = "#EFF6FF"
-titlebar_bg = "#EFF6FF"
+$100"
 sidebar_bg = "#E2EEFD"
 content_bg = "#F8FBFF"
 card_bg = "#FFFFFF"
@@ -45,5 +45,5 @@ hover = "#0284C70F"
 pressed = "#0284C71C"
 selection = "#0284C726"
 selection_border = "#0284C7"
-tab_active = "#F8FBFF"
+$126"
 danger = "#DC2626"

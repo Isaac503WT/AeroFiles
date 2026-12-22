@@ -1,8 +1,8 @@
-# Aero Sunset: warm midnight-slate with coral/amber Aero accent.
+﻿# Aero Sunset: warm midnight-slate with coral/amber Aero accent.
 
 [dark]
 window_bg = "#140F1A"
-titlebar_bg = "#140F1A"
+$100"
 sidebar_bg = "#120D17"
 content_bg = "#0F0B14"
 card_bg = "#1E1626"
@@ -20,12 +20,12 @@ hover = "#FFFFFF12"
 pressed = "#FFFFFF20"
 selection = "#FB718538"
 selection_border = "#FB7185"
-tab_active = "#0F0B14"
+$126"
 danger = "#F87171"
 
 [light]
 window_bg = "#FFF7F5"
-titlebar_bg = "#FFF7F5"
+$100"
 sidebar_bg = "#FDEEEB"
 content_bg = "#FFFFFF"
 card_bg = "#FFFFFF"
@@ -43,5 +43,5 @@ hover = "#E11D480F"
 pressed = "#E11D481C"
 selection = "#E11D4822"
 selection_border = "#E11D48"
-tab_active = "#FFFFFF"
+$126"
 danger = "#B91C1C"

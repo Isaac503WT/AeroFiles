@@ -1,8 +1,8 @@
-# Aero OLED: true-black OLED counterpart of the official AeroFiles theme.
+﻿# Aero OLED: true-black OLED counterpart of the official AeroFiles theme.
 
 [dark]
 window_bg = "#000000"
-titlebar_bg = "#000000"
+$100"
 sidebar_bg = "#030712"
 content_bg = "#000000"
 card_bg = "#0A101D"
@@ -20,12 +20,12 @@ hover = "#FFFFFF12"
 pressed = "#FFFFFF22"
 selection = "#38BDF83D"
 selection_border = "#38BDF8"
-tab_active = "#000000"
+$126"
 danger = "#FB7185"
 
 [light]
 window_bg = "#F8FAFC"
-titlebar_bg = "#F8FAFC"
+$100"
 sidebar_bg = "#F1F5F9"
 content_bg = "#FFFFFF"
 card_bg = "#FFFFFF"
@@ -43,5 +43,5 @@ hover = "#0284C70D"
 pressed = "#0284C71A"
 selection = "#0284C724"
 selection_border = "#0284C7"
-tab_active = "#FFFFFF"
+$126"
 danger = "#DC2626"
