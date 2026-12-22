@@ -13,7 +13,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
 /// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
-pub const AEROFILES_VERSION: &str = "0.2.0";
+pub const AEROFILES_VERSION: &str = "0.3.0";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -1082,22 +1082,22 @@ mod tests {
     fn parses_github_latest_release_for_portable_notifier() {
         use super::{AEROFILES_VERSION, parse_latest_github_release};
         let json = r#"{
-            "tag_name": "v0.3.0",
+            "tag_name": "v0.4.0",
             "draft": false,
-            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.3.0",
+            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.4.0",
             "assets": [
                 {
                     "name": "AeroFiles-Portable-x64.zip",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.3.0/AeroFiles-Portable-x64.zip"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.4.0/AeroFiles-Portable-x64.zip"
                 }
             ]
         }"#;
         let (tag, url) = parse_latest_github_release(json).expect("valid release json");
-        assert_eq!(tag, "v0.3.0");
+        assert_eq!(tag, "v0.4.0");
         assert!(url.ends_with("AeroFiles-Portable-x64.zip"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.3.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.2.0", AEROFILES_VERSION));
-        assert!(!newer_than_waiting("v0.1.0", AEROFILES_VERSION));
 
         let draft = r#"{"tag_name": "v9.9.9", "draft": true}"#;
         assert!(parse_latest_github_release(draft).is_none());

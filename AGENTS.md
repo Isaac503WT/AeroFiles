@@ -62,10 +62,10 @@ Keep these invariants intact when making changes:
    - `gdrive::send_to_cloud_items` + `ctx_menu.rs`: **Enviar a AeroCloud…** submenu for local items using `rclone copy <src> <remote>:AeroFiles-Uploads` off the UI thread.
 12. **Own GitHub identity & updater (`crates/rf-app/src/installer.rs`, `settings_view.rs`, `.github/`):**
    - `installer::REPO`, `REPO_URL`, `ISSUES_URL`, `RELEASES_URL` all point to `https://github.com/Isaac503WT/AeroFiles`.
-   - `installer::check_github_release_portable()` checks `api.github.com/repos/Isaac503WT/AeroFiles/releases/latest` directly for portable builds, comparing against `installer::AEROFILES_VERSION` (`"0.2.0"`). **Bump `AEROFILES_VERSION` whenever tagging a new release.** When a newer release exists, *About* shows `State::Available(tag)` and its Download button opens the `.zip` asset URL in the browser.
+   - `installer::check_github_release_portable()` checks `api.github.com/repos/Isaac503WT/AeroFiles/releases/latest` directly for portable builds, comparing against `installer::AEROFILES_VERSION` (`"0.3.0"`). **Bump `AEROFILES_VERSION` whenever tagging a new release.** When a newer release exists, *About* shows `State::Available(tag)` and its Download button opens the `.zip` asset URL in the browser.
    - Removed upstream `FUNDING.yml` and legacy workflows (`badges`, `cache`, `fuzz`, `moderate`, `sign-test`, `virustotal`); `CODEOWNERS` points to `@Isaac503WT`.
    - `ci.yml` runs Windows build + focused unit tests (`rf-i18n`, `rf-win`, `rf-app`).
-   - `release.yml` builds `rf-dialog` cdylib explicitly alongside `--bin` targets and publishes **`AeroFiles-Portable-x64.zip`** on `v*` tags / manual dispatch.
+   - `release.yml` builds `rf-dialog` cdylib explicitly alongside `--bin` targets and publishes both **`AeroFiles-Portable-x64.zip`** and the per-user Inno Setup installer **`AeroFiles-Setup-x64.exe`** (`packaging/aerofiles-setup.iss`) on `v*` tags / manual dispatch.
    - `settings_reset.rs` keeps `home_folded` and `show_experimental_settings` registered in `FIELD_NAMES` and `FIELDS_ON` so `every_field_is_on_a_page_or_kept_or_named` stays green.
 
 > **Maintenance rule:** Whenever a major feature or architectural change lands, update this `AGENTS.md` in the same session so future agents (OpenCode, Claude, Antigravity, Codex) always have an accurate map.
