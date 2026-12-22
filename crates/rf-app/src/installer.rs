@@ -12,6 +12,8 @@ use velopack::{VelopackAsset, VelopackAssetFeed};
 use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
+/// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
+pub const AEROFILES_VERSION: &str = "0.2.0";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -235,6 +237,103 @@ fn learn_importance(target: &str) {
 static PENDING: Mutex<Option<UpdateInfo>> = Mutex::new(None);
 /// The update a check found and did not download (`State::Available`), for the About page's Download button.
 static AVAILABLE: Mutex<Option<UpdateInfo>> = Mutex::new(None);
+/// Direct download URL (or release page URL) for a newer portable release on GitHub.
+static PORTABLE_RELEASE_URL: Mutex<Option<String>> = Mutex::new(None);
+
+/// Parse GitHub's `/releases/latest` JSON into `(tag_name, download_url)`.
+/// Prefers a `.zip` portable asset URL, falling back to the release's `html_url`.
+pub fn parse_latest_github_release(json: &str) -> Option<(String, String)> {
+    let val: serde_json::Value = serde_json::from_str(json).ok()?;
+    if val.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let tag = val.get("tag_name")?.as_str()?.trim().to_string();
+    if tag.is_empty() {
+        return None;
+    }
+    let zip_url = val
+        .get("assets")
+        .and_then(|v| v.as_array())
+        .and_then(|assets| {
+            assets.iter().find_map(|a| {
+                let name = a.get("name")?.as_str()?;
+                if name.to_ascii_lowercase().ends_with(".zip") {
+                    a.get("browser_download_url")?.as_str().map(str::to_string)
+                } else {
+                    None
+                }
+            })
+        });
+    let url = zip_url
+        .or_else(|| val.get("html_url").and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_else(|| format!("{REPO}/releases/latest"));
+    Some((tag, url))
+}
+
+/// Check GitHub Releases directly for portable / non-Velopack builds (Option A).
+fn check_github_release_portable(quiet: bool) {
+    if let Some(left) = rate_limit_left(*RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()), std::time::Instant::now()) {
+        if !quiet {
+            let minutes = left.as_secs().div_ceil(60);
+            set(State::Failed(format!("Límite de GitHub alcanzado. Reintenta en ~{minutes} min.")));
+        }
+        return;
+    }
+    if !quiet {
+        set(State::Checking);
+    }
+    let api = format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(10)))
+        .http_status_as_error(false)
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .build()
+        .into();
+    let resp = agent
+        .get(&api)
+        .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
+        .header("Accept", "application/vnd.github+json")
+        .call();
+    match resp {
+        Ok(mut r) if r.status() == 200 => {
+            let Ok(text) = r.body_mut().read_to_string() else {
+                if !quiet {
+                    set(State::Failed("No se pudo leer la respuesta de GitHub.".to_string()));
+                }
+                return;
+            };
+            let Some((tag, url)) = parse_latest_github_release(&text) else {
+                if !quiet {
+                    set(State::UpToDate);
+                }
+                return;
+            };
+            if newer_than_waiting(&tag, AEROFILES_VERSION) {
+                *PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
+                set(State::Available(tag));
+            } else {
+                *PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                set(State::UpToDate);
+            }
+        }
+        Ok(r) if r.status() == 403 || r.status() == 429 => {
+            *RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()) = Some(std::time::Instant::now());
+            if !quiet {
+                set(State::Failed("Límite de GitHub alcanzado. Intenta más tarde.".to_string()));
+            }
+        }
+        Ok(r) => {
+            if !quiet {
+                set(State::Failed(format!("GitHub respondió HTTP {}.", r.status())));
+            }
+        }
+        Err(e) => {
+            if !quiet {
+                set(State::Failed(e.to_string()));
+            }
+        }
+    }
+}
 
 pub fn state() -> State {
     STATE.lock().unwrap().clone().unwrap_or(State::Idle)
@@ -470,7 +569,7 @@ fn check_with(download: bool, quiet: bool) {
         return;
     }
     let Some(um) = manager() else {
-        set(State::NotInstalled);
+        check_github_release_portable(quiet);
         return;
     };
     // An update downloaded earlier waits for the restart. The feed is asked anyway: a newer release may have come out since, and
@@ -549,6 +648,10 @@ fn check_with(download: bool, quiet: bool) {
 pub fn download_available() {
     if std::env::var_os("RUSTYFILES_FAKE_UPDATE").is_some() {
         return fake_download();
+    }
+    if let Some(url) = PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+        let _ = rf_win::shell::open(Path::new(&url));
+        return;
     }
     let kept = AVAILABLE.lock().unwrap_or_else(|p| p.into_inner()).take();
     match (kept, manager()) {
@@ -972,6 +1075,31 @@ mod tests {
         assert_eq!(progress_state("1.3.0", 70), State::Downloading("1.3.0".into(), 70));
         assert_eq!(progress_state("1.3.0", 100), State::Downloading("1.3.0".into(), 100));
         assert_eq!(progress_state("1.3.0", 140), State::Downloading("1.3.0".into(), 100));
+    }
+
+    #[test]
+    fn parses_github_latest_release_for_portable_notifier() {
+        use super::{AEROFILES_VERSION, parse_latest_github_release};
+        let json = r#"{
+            "tag_name": "v0.3.0",
+            "draft": false,
+            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.3.0",
+            "assets": [
+                {
+                    "name": "AeroFiles-Portable-x64.zip",
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.3.0/AeroFiles-Portable-x64.zip"
+                }
+            ]
+        }"#;
+        let (tag, url) = parse_latest_github_release(json).expect("valid release json");
+        assert_eq!(tag, "v0.3.0");
+        assert!(url.ends_with("AeroFiles-Portable-x64.zip"));
+        assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.2.0", AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.1.0", AEROFILES_VERSION));
+
+        let draft = r#"{"tag_name": "v9.9.9", "draft": true}"#;
+        assert!(parse_latest_github_release(draft).is_none());
     }
 
     #[test]

@@ -56,6 +56,7 @@ Keep these invariants intact when making changes:
    - Collapsible **Espacios** section in the sidebar above *Pinned* with `+` button, colored dot per space, click-to-restore, and right-click Update/Delete menu. Command Palette action: `SaveAeroSpace`.
 11. **Own GitHub identity & updater (`crates/rf-app/src/installer.rs`, `settings_view.rs`, `.github/`):**
    - `installer::REPO`, `REPO_URL`, `ISSUES_URL`, `RELEASES_URL` all point to `https://github.com/Isaac503WT/AeroFiles`.
+   - `installer::check_github_release_portable()` checks `api.github.com/repos/Isaac503WT/AeroFiles/releases/latest` directly for portable builds, comparing against `installer::AEROFILES_VERSION` (`"0.2.0"`). **Bump `AEROFILES_VERSION` whenever tagging a new release.** When a newer release exists, *About* shows `State::Available(tag)` and its Download button opens the `.zip` asset URL in the browser.
    - Removed upstream `FUNDING.yml` and legacy workflows (`badges`, `cache`, `fuzz`, `moderate`, `sign-test`, `virustotal`); `CODEOWNERS` points to `@Isaac503WT`.
    - `ci.yml` runs Windows build + focused unit tests (`rf-i18n`, `rf-win`, `rf-app`).
    - `release.yml` builds `rf-dialog` cdylib explicitly alongside `--bin` targets and publishes **`AeroFiles-Portable-x64.zip`** on `v*` tags / manual dispatch.
