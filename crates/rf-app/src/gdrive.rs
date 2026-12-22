@@ -288,6 +288,19 @@ pub fn is_autostart_enabled(remote: &str) -> bool {
     startup_shortcut_path(remote).is_some_and(|p| p.is_file())
 }
 
+/// Build `rclone mount` arguments (without `--no-console`, which was removed in newer rclone releases).
+pub fn mount_args(remote: &str, letter: char, volname: &str) -> Vec<String> {
+    vec![
+        "mount".to_string(),
+        format!("{remote}:"),
+        format!("{letter}:"),
+        "--vfs-cache-mode".to_string(),
+        "writes".to_string(),
+        "--volname".to_string(),
+        volname.to_string(),
+    ]
+}
+
 /// Enable or disable silent Windows Startup auto-mount for `remote`.
 pub fn set_autostart(remote: String, volname: String, enabled: bool) {
     let Some(lnk_path) = startup_shortcut_path(&remote) else { return };
@@ -312,11 +325,13 @@ pub fn set_autostart(remote: String, volname: String, enabled: bool) {
             let lnk_s = esc(&lnk_path.display().to_string());
             let exe_s = esc(&exe.display().to_string());
             let work_s = esc(&exe.parent().unwrap_or_else(|| Path::new(".")).display().to_string());
-            let arg_s = esc(&format!("mount {remote}: {letter}: --vfs-cache-mode writes --volname \"{volname}\" --no-console"));
+            let vol_s = esc(&volname);
+            let inner = format!("Start-Sleep -Seconds 5; & '{exe_s}' mount {remote}: {letter}: --vfs-cache-mode writes --volname '{vol_s}'");
+            let arg_s = esc(&format!("-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"{inner}\""));
             let ps = format!(
                 "$ws = New-Object -ComObject WScript.Shell; \
 $sc = $ws.CreateShortcut('{lnk_s}'); \
-$sc.TargetPath = '{exe_s}'; \
+$sc.TargetPath = 'powershell.exe'; \
 $sc.Arguments = '{arg_s}'; \
 $sc.WorkingDirectory = '{work_s}'; \
 $sc.WindowStyle = 7; \
@@ -368,24 +383,45 @@ Write-Host 'Listo. Puedes cerrar esta ventana, pulsar Actualizar en AeroFiles y 
     run_in_powershell(script);
 }
 
+/// Pick a remote name that does not collide with an existing `rclone` remote (case-insensitive).
+pub fn pick_unique_remote_name(base: &str, existing: &[String]) -> String {
+    let base = safe_remote_token(base);
+    let exists = |cand: &str| existing.iter().any(|e| e.eq_ignore_ascii_case(cand));
+    if !exists(&base) {
+        return base;
+    }
+    for n in 2..=999 {
+        let cand = format!("{base}-{n}");
+        if !exists(&cand) {
+            return cand;
+        }
+    }
+    format!("{base}-new")
+}
+
 /// Start an interactive `rclone config create` wizard for any supported cloud provider.
+/// Never overwrites an existing remote with the same name.
 pub fn connect_provider_wizard(provider_type: &str, default_name: &str, display_name: &str) {
     let Some(exe) = rclone_exe() else {
         install_rclone();
         return;
     };
-    let exe_str = exe.display().to_string().replace('\'', "''");
-    let safe_name = safe_remote_token(default_name);
+    let safe_base = safe_remote_token(default_name);
     let safe_type = safe_remote_token(provider_type);
     let display_esc = display_name.replace('\'', "''");
-    let script = format!(
-        "Write-Host 'Conectando {display_esc} con rclone...' -ForegroundColor Cyan; \
+    std::thread::spawn(move || {
+        let existing: Vec<String> = list_all_remotes().into_iter().map(|r| r.name).collect();
+        let unique_name = pick_unique_remote_name(&safe_base, &existing);
+        let exe_str = exe.display().to_string().replace('\'', "''");
+        let script = format!(
+            "Write-Host 'Conectando {display_esc} como \"{unique_name}\" con rclone...' -ForegroundColor Cyan; \
 Write-Host 'Sigue los pasos en esta ventana (y en tu navegador si se abre).' -ForegroundColor Gray; \
-& '{exe_str}' config create {safe_name} {safe_type}; \
+& '{exe_str}' config create {unique_name} {safe_type}; \
 Write-Host ''; \
 Write-Host 'Listo. Cierra esta ventana y pulsa Actualizar estado en AeroFiles -> Nube.' -ForegroundColor Green"
-    );
-    run_in_powershell(&script);
+        );
+        run_in_powershell(&script);
+    });
 }
 
 /// Start the `rclone` OAuth browser login wizard to create a `gdrive` remote.
@@ -403,16 +439,7 @@ pub fn mount_remote_with_label(remote: String, volname: String) {
             return;
         };
         let mut cmd = std::process::Command::new(exe);
-        cmd.args([
-            "mount",
-            &format!("{remote}:"),
-            &format!("{letter}:"),
-            "--vfs-cache-mode",
-            "writes",
-            "--volname",
-            &volname,
-            "--no-console",
-        ]);
+        cmd.args(mount_args(&remote, letter, &volname));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -550,8 +577,8 @@ pub fn context_items() -> Vec<Item> {
 #[cfg(test)]
 mod tests {
     use super::{
-        find_drive_remotes, is_gdrive_entry, logo_image, parse_all_remotes, pick_free_drive_letter, safe_remote_token,
-        startup_shortcut_path,
+        find_drive_remotes, is_gdrive_entry, logo_image, mount_args, parse_all_remotes, pick_free_drive_letter,
+        pick_unique_remote_name, safe_remote_token, startup_shortcut_path,
     };
     use std::path::Path;
 
@@ -606,6 +633,21 @@ mod tests {
         assert_eq!(pick_free_drive_letter(&['C', 'g', 'h']), Some('I'));
         let all: Vec<char> = ('A'..='Z').collect();
         assert_eq!(pick_free_drive_letter(&all), None);
+    }
+
+    #[test]
+    fn mount_args_omit_removed_no_console_flag() {
+        let args = mount_args("gdrive", 'G', "Google Drive");
+        assert!(args.iter().all(|a| a != "--no-console"));
+        assert_eq!(args, vec!["mount", "gdrive:", "G:", "--vfs-cache-mode", "writes", "--volname", "Google Drive"]);
+    }
+
+    #[test]
+    fn picks_unique_remote_name_without_overwriting() {
+        let existing = vec!["gdrive".to_string(), "GDrive-2".to_string()];
+        assert_eq!(pick_unique_remote_name("dropbox", &existing), "dropbox");
+        assert_eq!(pick_unique_remote_name("gdrive", &existing), "gdrive-3");
+        assert_eq!(pick_unique_remote_name("GDRIVE", &[]), "GDRIVE");
     }
 
     #[test]
