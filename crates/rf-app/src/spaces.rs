@@ -58,11 +58,11 @@ pub fn store_path() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("aerospaces.json"))
 }
 
-/// Load a [`SpaceStore`] from an explicit file path.
+/// Load a [`SpaceStore`] from an explicit file path (tolerates an optional UTF-8 BOM).
 pub fn load_from(path: &Path) -> SpaceStore {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|txt| serde_json::from_str::<SpaceStore>(&txt).ok())
+        .and_then(|txt| serde_json::from_str::<SpaceStore>(txt.trim_start_matches('\u{feff}')).ok())
         .unwrap_or_default()
 }
 
@@ -216,5 +216,18 @@ mod tests {
         assert_eq!(make_id("Trabajo", &existing), "trabajo-2");
         assert_eq!(make_id("  Proyecto Rust!  ", &existing), "proyecto-rust");
         assert_eq!(make_id("!!!", &existing), "space");
+    }
+
+    #[test]
+    fn loads_aerospaces_json_with_utf8_bom() {
+        let dir = std::env::temp_dir().join(format!("aerofiles-spaces-bom-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("aerospaces.json");
+        let bom_json = "\u{feff}{\"active_id\":\"dev\",\"spaces\":[{\"id\":\"dev\",\"name\":\"Desarrollo\",\"color\":\"#38BDF8\",\"tabs\":[]}]}";
+        std::fs::write(&path, bom_json).expect("write bom json");
+        let loaded = load_from(&path);
+        assert_eq!(loaded.active_id.as_deref(), Some("dev"));
+        assert_eq!(loaded.spaces.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
