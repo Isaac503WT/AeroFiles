@@ -237,12 +237,22 @@ fn learn_importance(target: &str) {
 static PENDING: Mutex<Option<UpdateInfo>> = Mutex::new(None);
 /// The update a check found and did not download (`State::Available`), for the About page's Download button.
 static AVAILABLE: Mutex<Option<UpdateInfo>> = Mutex::new(None);
-/// Direct download URL (or release page URL) for a newer portable release on GitHub.
+/// Direct download URL (or release page URL) for a newer release on GitHub.
 static PORTABLE_RELEASE_URL: Mutex<Option<String>> = Mutex::new(None);
+/// Tag associated with `PORTABLE_RELEASE_URL` (shown while downloading the Setup installer).
+static PORTABLE_RELEASE_TAG: Mutex<Option<String>> = Mutex::new(None);
+/// Local path of a downloaded `AeroFiles-Setup-x64.exe` waiting to be applied on restart.
+static PENDING_SETUP_EXE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
 
 /// Parse GitHub's `/releases/latest` JSON into `(tag_name, download_url)`.
 /// Prefers a `.zip` portable asset URL, falling back to the release's `html_url`.
 pub fn parse_latest_github_release(json: &str) -> Option<(String, String)> {
+    parse_latest_github_release_for(json, false)
+}
+
+/// Parse GitHub's `/releases/latest` JSON choosing either the Inno Setup `.exe` (`prefer_setup = true`)
+/// or the portable `.zip` (`prefer_setup = false`), falling back to the other asset or `html_url`.
+pub fn parse_latest_github_release_for(json: &str, prefer_setup: bool) -> Option<(String, String)> {
     let val: serde_json::Value = serde_json::from_str(json).ok()?;
     if val.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
         return None;
@@ -251,23 +261,103 @@ pub fn parse_latest_github_release(json: &str) -> Option<(String, String)> {
     if tag.is_empty() {
         return None;
     }
-    let zip_url = val
-        .get("assets")
-        .and_then(|v| v.as_array())
-        .and_then(|assets| {
-            assets.iter().find_map(|a| {
-                let name = a.get("name")?.as_str()?;
-                if name.to_ascii_lowercase().ends_with(".zip") {
-                    a.get("browser_download_url")?.as_str().map(str::to_string)
-                } else {
-                    None
-                }
+    let find_ext = |ext: &str| {
+        val.get("assets")
+            .and_then(|v| v.as_array())
+            .and_then(|assets| {
+                assets.iter().find_map(|a| {
+                    let name = a.get("name")?.as_str()?;
+                    if name.to_ascii_lowercase().ends_with(ext) {
+                        a.get("browser_download_url")?.as_str().map(str::to_string)
+                    } else {
+                        None
+                    }
+                })
             })
-        });
-    let url = zip_url
+    };
+    let asset_url = if prefer_setup {
+        find_ext(".exe").or_else(|| find_ext(".zip"))
+    } else {
+        find_ext(".zip").or_else(|| find_ext(".exe"))
+    };
+    let url = asset_url
         .or_else(|| val.get("html_url").and_then(|v| v.as_str()).map(str::to_string))
         .unwrap_or_else(|| format!("{REPO}/releases/latest"));
     Some((tag, url))
+}
+
+/// Downloads `AeroFiles-Setup-x64.exe` into `%TEMP%` with progress updates, ready for 1-click silent restart.
+fn download_setup_installer(tag: &str, url: &str) {
+    use std::io::{Read, Write};
+    set(State::Downloading(tag.to_string(), 0));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .timeout_global(Some(Duration::from_secs(300)))
+        .http_status_as_error(false)
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .build()
+        .into();
+    let resp = match agent
+        .get(url)
+        .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
+        .call()
+    {
+        Ok(r) if r.status() == 200 => r,
+        Ok(r) => {
+            set(State::Failed(format!("Descarga fallida (HTTP {}).", r.status())));
+            return;
+        }
+        Err(e) => {
+            set(State::Failed(format!("Error al descargar el instalador: {e}")));
+            return;
+        }
+    };
+    let total = resp
+        .headers()
+        .get("content-length")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse::<u64>().ok())
+        .unwrap_or(0);
+    let dest = std::env::temp_dir().join(format!("AeroFiles-Setup-{}.exe", tag.trim_start_matches('v')));
+    let mut file = match std::fs::File::create(&dest) {
+        Ok(f) => f,
+        Err(e) => {
+            set(State::Failed(format!("No se pudo guardar el instalador: {e}")));
+            return;
+        }
+    };
+    let mut body = resp.into_body().into_reader();
+    let mut buf = [0u8; 64 * 1024];
+    let mut got = 0u64;
+    let mut last_pct = 0u8;
+    loop {
+        match body.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => {
+                if let Err(e) = file.write_all(&buf[..n]) {
+                    let _ = std::fs::remove_file(&dest);
+                    set(State::Failed(format!("Error escribiendo el instalador: {e}")));
+                    return;
+                }
+                got += n as u64;
+                if total > 0 {
+                    let pct = ((got.saturating_mul(100)) / total).min(100) as u8;
+                    if pct != last_pct {
+                        last_pct = pct;
+                        set(State::Downloading(tag.to_string(), pct));
+                    }
+                }
+            }
+            Err(e) => {
+                let _ = std::fs::remove_file(&dest);
+                set(State::Failed(format!("Descarga interrumpida: {e}")));
+                return;
+            }
+        }
+    }
+    let _ = file.flush();
+    drop(file);
+    *PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()) = Some(dest);
+    set(State::Ready(tag.to_string()));
 }
 
 /// Check GitHub Releases directly for portable / non-Velopack builds (Option A).
@@ -302,7 +392,8 @@ fn check_github_release_portable(quiet: bool) {
                 }
                 return;
             };
-            let Some((tag, url)) = parse_latest_github_release(&text) else {
+            let prefer_setup = rf_win::portable::data_dir().is_none();
+            let Some((tag, url)) = parse_latest_github_release_for(&text, prefer_setup) else {
                 if !quiet {
                     set(State::UpToDate);
                 }
@@ -310,9 +401,11 @@ fn check_github_release_portable(quiet: bool) {
             };
             if newer_than_waiting(&tag, AEROFILES_VERSION) {
                 *PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()) = Some(url);
+                *PORTABLE_RELEASE_TAG.lock().unwrap_or_else(|p| p.into_inner()) = Some(tag.clone());
                 set(State::Available(tag));
             } else {
                 *PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                *PORTABLE_RELEASE_TAG.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 set(State::UpToDate);
             }
         }
@@ -650,7 +743,17 @@ pub fn download_available() {
         return fake_download();
     }
     if let Some(url) = PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()).clone() {
-        let _ = rf_win::shell::open(Path::new(&url));
+        let is_setup_exe = url.to_ascii_lowercase().ends_with(".exe");
+        if is_setup_exe && rf_win::portable::data_dir().is_none() {
+            let tag = PORTABLE_RELEASE_TAG
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .clone()
+                .unwrap_or_else(|| "latest".to_string());
+            download_setup_installer(&tag, &url);
+        } else {
+            let _ = rf_win::shell::open(Path::new(&url));
+        }
         return;
     }
     let kept = AVAILABLE.lock().unwrap_or_else(|p| p.into_inner()).take();
@@ -763,6 +866,24 @@ pub fn restart_to_update() {
     if let Some(package) = rf_win::package::full_name() {
         log::warn!("update: not applied, this process runs inside the package {package}");
         return;
+    }
+    if let Some(setup_exe) = PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+        rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
+        std::thread::sleep(Duration::from_millis(300));
+        crate::dock::control::stop_for_update();
+        match std::process::Command::new(&setup_exe)
+            .args(["/VERYSILENT", "/CLOSEAPPLICATIONS", "/RESTARTAPPLICATIONS", "/SUPPRESSMSGBOXES"])
+            .spawn()
+        {
+            Ok(_) => {
+                rf_win::handover::GATE.leave_now();
+                std::process::exit(0);
+            }
+            Err(e) => {
+                set(State::Failed(format!("No se pudo iniciar el instalador: {e}")));
+                return;
+            }
+        }
     }
     let Some(um) = manager() else { return };
     let pending = PENDING.lock().unwrap().clone();
@@ -1080,7 +1201,7 @@ mod tests {
 
     #[test]
     fn parses_github_latest_release_for_portable_notifier() {
-        use super::{AEROFILES_VERSION, parse_latest_github_release};
+        use super::{AEROFILES_VERSION, parse_latest_github_release, parse_latest_github_release_for};
         let json = r#"{
             "tag_name": "v0.4.0",
             "draft": false,
@@ -1089,12 +1210,19 @@ mod tests {
                 {
                     "name": "AeroFiles-Portable-x64.zip",
                     "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.4.0/AeroFiles-Portable-x64.zip"
+                },
+                {
+                    "name": "AeroFiles-Setup-x64.exe",
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.4.0/AeroFiles-Setup-x64.exe"
                 }
             ]
         }"#;
         let (tag, url) = parse_latest_github_release(json).expect("valid release json");
         assert_eq!(tag, "v0.4.0");
         assert!(url.ends_with("AeroFiles-Portable-x64.zip"));
+        let (setup_tag, setup_url) = parse_latest_github_release_for(json, true).expect("valid setup json");
+        assert_eq!(setup_tag, "v0.4.0");
+        assert!(setup_url.ends_with("AeroFiles-Setup-x64.exe"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.3.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.2.0", AEROFILES_VERSION));
