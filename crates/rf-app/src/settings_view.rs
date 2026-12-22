@@ -7331,9 +7331,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             button("open-upstream", p, "GitHub", |_, _| open_url(REPO_URL)),
         ),
     ];
-    if s.show_experimental_settings {
-        v.push(update_card(p, &s));
-    }
+    v.push(update_card(p, &s));
     v.extend([
         section(p, t!("Yardım ve destek")),
         // in AeroFiles itself: opens the active settings/log directory
