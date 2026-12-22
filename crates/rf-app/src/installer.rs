@@ -858,6 +858,7 @@ pub fn count_start(cx: &mut gpui_kit::App) {
     });
     if first {
         FIRST_START_ASK.store(true, std::sync::atomic::Ordering::Relaxed);
+        crate::welcome::show();
     }
 }
 

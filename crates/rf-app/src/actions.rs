@@ -159,6 +159,7 @@ gpui_kit::actions!(
         OpenCloudSettings,
         MountAllClouds,
         SaveAeroSpace,
+        OpenWelcome,
     ]
 );
 

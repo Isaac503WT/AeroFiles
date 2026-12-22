@@ -10501,11 +10501,21 @@ impl FolderView {
         self.h_off = if details { self.h_off.clamp(0., self.sideways_most(cx)) } else { 0. };
         let sideways = if details { self.sideways_bar(p, cx) } else { None };
         let header = (self.view_mode == ViewMode::Details).then(|| self.render_header(p, cx));
+        let proj_bar = (!self.is_search()).then(|| {
+            let dir = self.location().path()?;
+            let has_git = self.git.is_some();
+            let kind = crate::project_bar::detect_from_names(self.entries.iter().map(|e| &*e.name), has_git)?;
+            let branch = self.git.as_ref().map(|g| g.branch.as_str());
+            let changes = self.git.as_ref().map(|g| g.files.iter().filter(|(_, st)| **st != rf_win::git::FileState::Ignored).count()).unwrap_or(0);
+            let git_root = self.git.as_ref().map(|g| g.root.as_path());
+            Some(crate::project_bar::render(p, dir, kind, branch, changes, git_root))
+        }).flatten();
         let parent_row = self.render_parent_row(p, window, cx);
         v_flex()
             .size_full()
             .relative()
             .child(width_probe)
+            .children(proj_bar)
             .children(header)
             .child(
                 div()

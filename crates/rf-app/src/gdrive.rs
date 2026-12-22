@@ -379,6 +379,87 @@ pub fn is_autostart_enabled(remote: &str) -> bool {
     startup_shortcut_path(remote).is_some_and(|p| p.is_file())
 }
 
+/// Build `rclone copy` arguments for uploading a local file or folder to AeroCloud.
+pub fn upload_args(source: &Path, remote: &str) -> Vec<String> {
+    let dest = if source.is_dir() {
+        let name = source.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+        format!("{remote}:AeroFiles-Uploads/{name}")
+    } else {
+        format!("{remote}:AeroFiles-Uploads")
+    };
+    vec![
+        "copy".to_string(),
+        source.to_string_lossy().into_owned(),
+        dest,
+    ]
+}
+
+/// Upload a local file or folder to `remote:AeroFiles-Uploads` in the background via `rclone copy`.
+pub fn copy_to_remote(source: PathBuf, remote: String) {
+    let Some(exe) = rclone_exe() else {
+        install_rclone();
+        return;
+    };
+    std::thread::spawn(move || {
+        let mut cmd = std::process::Command::new(exe);
+        cmd.args(upload_args(&source, &remote));
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        match cmd.output() {
+            Ok(out) if out.status.success() => {
+                log::info!("aerocloud: uploaded {} to {remote}:AeroFiles-Uploads", source.display());
+            }
+            Ok(out) => {
+                log::warn!("aerocloud upload failed ({remote}): {}", String::from_utf8_lossy(&out.stderr));
+            }
+            Err(e) => {
+                log::warn!("aerocloud upload spawn failed ({remote}): {e:#}");
+            }
+        }
+    });
+}
+
+/// Cached list of configured remote names for fast context menu rendering without blocking UI.
+static REMOTES_MENU_CACHE: OnceLock<std::sync::Mutex<Option<Vec<CloudRemote>>>> = OnceLock::new();
+
+/// Build "Enviar a AeroCloud…" submenu items when local files/folders are right-clicked.
+pub fn send_to_cloud_items(sources: Vec<PathBuf>) -> Vec<Item> {
+    let cache = REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let snapshot = cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if snapshot.is_none() {
+        std::thread::spawn(|| {
+            let list = list_all_remotes();
+            let cache = REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+            *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+        });
+    }
+    let remotes = snapshot.unwrap_or_default();
+    if remotes.is_empty() {
+        return vec![Item::action(
+            "Configurar AeroCloud…",
+            MenuIcon::Lucide(L::Cloud),
+            |w, cx| w.dispatch_action(Box::new(crate::actions::OpenCloudSettings), cx),
+        )];
+    }
+    remotes
+        .into_iter()
+        .map(|r| {
+            let label = format!("{} ({})", r.provider_label(), r.name);
+            let r_name = r.name.clone();
+            let srcs = sources.clone();
+            Item::action(label, MenuIcon::Lucide(r.icon()), move |_, _| {
+                for src in &srcs {
+                    copy_to_remote(src.clone(), r_name.clone());
+                }
+            })
+        })
+        .collect()
+}
+
 /// Build `rclone mount` arguments (without `--no-console`, which was removed in newer rclone releases).
 pub fn mount_args(remote: &str, letter: char, volname: &str) -> Vec<String> {
     vec![
@@ -669,7 +750,7 @@ pub fn context_items() -> Vec<Item> {
 mod tests {
     use super::{
         find_drive_remotes, is_gdrive_entry, logo_image, mount_args, parse_about_json, parse_all_remotes,
-        pick_free_drive_letter, pick_unique_remote_name, safe_remote_token, startup_shortcut_path,
+        pick_free_drive_letter, pick_unique_remote_name, safe_remote_token, startup_shortcut_path, upload_args,
     };
     use std::path::Path;
 
@@ -757,6 +838,12 @@ mod tests {
 
         assert!(parse_about_json(r#"{"total": 0}"#).is_none());
         assert!(parse_about_json("not json").is_none());
+    }
+
+    #[test]
+    fn builds_rclone_upload_args() {
+        let args = upload_args(Path::new(r"C:\Temp\my file.pdf"), "gdrive");
+        assert_eq!(args, vec!["copy", r"C:\Temp\my file.pdf", "gdrive:AeroFiles-Uploads"]);
     }
 
     #[test]

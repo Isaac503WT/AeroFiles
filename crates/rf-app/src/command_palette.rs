@@ -154,6 +154,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("AeroCloud: gestionar nubes…", "", L::Cloud, OpenCloudSettings),
         cmd!("AeroCloud: montar todas las nubes", "", L::HardDrive, MountAllClouds),
         cmd!("AeroSpaces: guardar espacio actual…", "", L::Layers, SaveAeroSpace),
+        cmd!("AeroFiles: abrir bienvenida…", "", L::Sparkles, OpenWelcome),
     ]
 }
 

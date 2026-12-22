@@ -87,6 +87,8 @@ mod git_ui;
 mod gdrive;
 mod cloud_page;
 mod spaces;
+mod welcome;
+mod project_bar;
 mod prompt;
 mod text_menu;
 mod hover_tip;

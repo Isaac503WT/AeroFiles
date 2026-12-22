@@ -12443,6 +12443,10 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &SaveAeroSpace, window, cx| {
                 this.prompt_save_aerospace(window, cx);
             }))
+            .on_action(cx.listener(|_, _: &OpenWelcome, _, cx| {
+                crate::welcome::show();
+                cx.refresh_windows();
+            }))
             .on_action(cx.listener(|this, _: &GoRecycleBin, window, cx| this.navigate(Location::RecycleBin, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| {
                 let r = !this.tabs[this.active].right_active;
@@ -12787,6 +12791,7 @@ impl Render for Workspace {
             .children(self.quick_jump.clone())
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
+            .children(crate::welcome::overlay(&p, window, cx))
             .children(crate::prop_chooser::overlay(window, cx))
             .children(crate::torrent_choice::overlay(window, cx))
             .children(crate::conflict_dialog::current(window, cx))

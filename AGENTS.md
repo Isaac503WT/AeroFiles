@@ -54,7 +54,11 @@ Keep these invariants intact when making changes:
 10. **AeroSpaces (`crates/rf-app/src/spaces.rs`, `workspace.rs`, `actions.rs`, `command_palette.rs`):**
    - Arc/Zen-inspired named workspaces storing tab lists + optional dual-pane paths in `<config_dir>/aerospaces.json` (separate from `settings.toml`).
    - Collapsible **Espacios** section in the sidebar above *Pinned* with `+` button, colored dot per space, click-to-restore, and right-click Update/Delete menu. Command Palette action: `SaveAeroSpace`.
-11. **Own GitHub identity & updater (`crates/rf-app/src/installer.rs`, `settings_view.rs`, `.github/`):**
+11. **Aero Welcome, Smart Project Bar & Send to AeroCloud (`welcome.rs`, `project_bar.rs`, `gdrive.rs`, `ctx_menu.rs`):**
+   - `welcome.rs`: single-step first-launch modal offering **Aero Midnight**, **Aero Ice**, or **Windows nativo** plus quick link to AeroCloud. Shown automatically when `first_start_ms == 0` (outside test copies) and anytime via Command Palette (`OpenWelcome`).
+   - `project_bar.rs`: contextual bar above `FolderView`'s listing for Rust/Node/Python/Go/Git folders showing ecosystem badge, active branch, pending change count, and 1-click **Editor**, **Terminal**, **Sync**, and **GitHub** buttons.
+   - `gdrive::send_to_cloud_items` + `ctx_menu.rs`: **Enviar a AeroCloud…** submenu for local items using `rclone copy <src> <remote>:AeroFiles-Uploads` off the UI thread.
+12. **Own GitHub identity & updater (`crates/rf-app/src/installer.rs`, `settings_view.rs`, `.github/`):**
    - `installer::REPO`, `REPO_URL`, `ISSUES_URL`, `RELEASES_URL` all point to `https://github.com/Isaac503WT/AeroFiles`.
    - `installer::check_github_release_portable()` checks `api.github.com/repos/Isaac503WT/AeroFiles/releases/latest` directly for portable builds, comparing against `installer::AEROFILES_VERSION` (`"0.2.0"`). **Bump `AEROFILES_VERSION` whenever tagging a new release.** When a newer release exists, *About* shows `State::Available(tag)` and its Download button opens the `.zip` asset URL in the browser.
    - Removed upstream `FUNDING.yml` and legacy workflows (`badges`, `cache`, `fuzz`, `moderate`, `sign-test`, `virustotal`); `CODEOWNERS` points to `@Isaac503WT`.
