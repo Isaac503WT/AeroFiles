@@ -3433,6 +3433,9 @@ impl Workspace {
 
     fn apply_aerospace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tabs) = crate::spaces::activate(id) else { return };
+        if let Some(theme_name) = crate::spaces::theme_of(id) {
+            crate::theme_bundle::select(theme_name, cx);
+        }
         if tabs.is_empty() {
             return;
         }
@@ -12447,6 +12450,91 @@ impl Render for Workspace {
                 crate::welcome::show();
                 cx.refresh_windows();
             }))
+            .on_action(cx.listener(|this, _: &AddToAeroDrop, window, cx| {
+                let paths: Vec<PathBuf> = this.active_view().read(cx).selected_paths();
+                if paths.is_empty() {
+                    crate::prompt::notice("Aero Drop", "Selecciona al menos un archivo o carpeta.".to_string(), window, cx);
+                    return;
+                }
+                let _ = crate::drop_tray::add(paths);
+                let (_, items) = crate::drop_tray::snapshot();
+                crate::prompt::notice("Aero Drop", crate::drop_tray::summary(&items), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CopyAeroDropHere, window, cx| {
+                let (_, items) = crate::drop_tray::snapshot();
+                if items.is_empty() {
+                    crate::prompt::notice("Aero Drop", "La bandeja está vacía.".to_string(), window, cx);
+                    return;
+                }
+                let Some(dest) = this.active_view().read(cx).location().path().map(Path::to_path_buf) else {
+                    crate::prompt::notice("Aero Drop", "Abre una carpeta local para copiar.".to_string(), window, cx);
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let (ok, err) = crate::drop_tray::copy_all_to(&items, &dest);
+                    log::info!("aero drop copy: ok={ok}, err={err}");
+                });
+                crate::prompt::notice("Aero Drop", "Copiando elementos en segundo plano…".to_string(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &MoveAeroDropHere, window, cx| {
+                let (_, items) = crate::drop_tray::snapshot();
+                if items.is_empty() {
+                    crate::prompt::notice("Aero Drop", "La bandeja está vacía.".to_string(), window, cx);
+                    return;
+                }
+                let Some(dest) = this.active_view().read(cx).location().path().map(Path::to_path_buf) else {
+                    crate::prompt::notice("Aero Drop", "Abre una carpeta local para mover.".to_string(), window, cx);
+                    return;
+                };
+                crate::drop_tray::clear();
+                std::thread::spawn(move || {
+                    let (ok, err) = crate::drop_tray::move_all_to(&items, &dest);
+                    log::info!("aero drop move: ok={ok}, err={err}");
+                });
+                crate::prompt::notice("Aero Drop", "Moviendo elementos en segundo plano…".to_string(), window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &ClearAeroDrop, window, cx| {
+                crate::drop_tray::clear();
+                crate::prompt::notice("Aero Drop", "Bandeja vaciada.".to_string(), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &RunAeroRules, window, cx| {
+                let Some(dir) = this.active_view().read(cx).location().path().map(Path::to_path_buf) else {
+                    crate::prompt::notice("Aero Rules", "Abre una carpeta local para organizar.".to_string(), window, cx);
+                    return;
+                };
+                std::thread::spawn(move || {
+                    let store = crate::rules::load();
+                    let report = crate::rules::run_on_dir(&dir, &store.rules, false);
+                    log::info!("aero rules: matched={} moved={} skipped={}", report.matched, report.moved, report.skipped);
+                });
+                crate::prompt::notice("Aero Rules", "Organizando carpeta en segundo plano…".to_string(), window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &BackupProfileToCloud, window, cx| {
+                let remotes = crate::gdrive::list_all_remotes();
+                let Some(first) = remotes.into_iter().next() else {
+                    crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
+                    return;
+                };
+                let name = first.name.clone();
+                std::thread::spawn(move || match crate::profile_sync::backup_to_remote(&name) {
+                    Ok(n) => log::info!("aero profile backup: {n} files -> {name}"),
+                    Err(e) => log::warn!("aero profile backup failed: {e}"),
+                });
+                crate::prompt::notice("Aero Profile", format!("Respaldando perfil en {}…", first.name), window, cx);
+            }))
+            .on_action(cx.listener(|_, _: &RestoreProfileFromCloud, window, cx| {
+                let remotes = crate::gdrive::list_all_remotes();
+                let Some(first) = remotes.into_iter().next() else {
+                    crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
+                    return;
+                };
+                let name = first.name.clone();
+                std::thread::spawn(move || match crate::profile_sync::restore_from_remote(&name) {
+                    Ok(()) => log::info!("aero profile restored from {name}"),
+                    Err(e) => log::warn!("aero profile restore failed: {e}"),
+                });
+                crate::prompt::notice("Aero Profile", format!("Restaurando perfil desde {}…", first.name), window, cx);
+            }))
             .on_action(cx.listener(|this, _: &GoRecycleBin, window, cx| this.navigate(Location::RecycleBin, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| {
                 let r = !this.tabs[this.active].right_active;
@@ -12792,6 +12880,7 @@ impl Render for Workspace {
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::welcome::overlay(&p, window, cx))
+            .children(crate::drop_tray::overlay(&p, self.active_view().read(cx).location().path().map(Path::to_path_buf), cx))
             .children(crate::prop_chooser::overlay(window, cx))
             .children(crate::torrent_choice::overlay(window, cx))
             .children(crate::conflict_dialog::current(window, cx))

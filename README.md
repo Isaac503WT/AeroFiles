@@ -1,77 +1,68 @@
 <p align="center">
-  <img src="docs/showcase/hero.png" alt="AeroFiles — Explorador de archivos ultrarrápido para Windows" width="100%">
+  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.4 — Explorador de archivos ultrarrápido para Windows" width="100%">
 </p>
 
 <h1 align="center">AeroFiles</h1>
 
 <p align="center">
-  <b>Explorador de archivos ultrarrápido para Windows escrito en Rust + GPUI, con una experiencia limpia e intuitiva inspirada en Files.</b>
+  <b>Explorador de archivos ultrarrápido para Windows escrito en Rust + GPUI, con 15 temas oficiales, AeroCloud multi-nube, AeroSpaces, Aero Drop, Aero Rules y auto-actualización en 1 clic.</b>
 </p>
-
----
-
-## Tour guiado en video (con voz)
-
-
-https://github.com/user-attachments/assets/ba93c133-8a62-4665-9f90-3c3d57115a57
-
-
-
-
----
-
-## Vista previa
-
-| Inicio limpio y Google Drive | Panel doble |
-| :---: | :---: |
-| <img src="docs/showcase/home-clean.png" alt="Inicio limpio y colapsable con Google Drive en la barra lateral" width="100%"> | <img src="docs/showcase/dual-pane.png" alt="Panel doble lado a lado con Ctrl+Shift+D" width="100%"> |
-| **Paleta de comandos y acciones Git** | **Configuración limpia estilo *Files*** |
-| <img src="docs/showcase/command-palette-git.png" alt="Paleta de comandos con acciones Git integradas" width="100%"> | <img src="docs/showcase/settings-clean.png" alt="Configuración limpia estilo Files con modo experimental oculto" width="100%"> |
 
 <p align="center">
-  <img src="docs/showcase/aerocloud-theme.png" alt="AeroCloud multi-nube con tema oficial Aero Midnight" width="96%">
-  <br>
-  <sub><b>AeroCloud Multi-Nube + Tema oficial integrado <i>Aero Midnight</i></b></sub>
+  <a href="https://github.com/Isaac503WT/AeroFiles/releases/latest"><img src="https://img.shields.io/github/v/release/Isaac503WT/AeroFiles?color=38bdf8&label=Release" alt="Último Release"></a>
+  <a href="https://isaac503wt.github.io/AeroFiles/"><img src="https://img.shields.io/badge/Landing_Page-AeroFiles_v0.4-0ea5e9" alt="Landing Page"></a>
+  <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-2563eb" alt="Windows x64">
+  <img src="https://img.shields.io/badge/Rust-GPUI-f97316" alt="Rust + GPUI">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-MIT-22c55e" alt="Licencia MIT"></a>
 </p>
 
 ---
 
-## Características principales
+## Descarga rápida
 
-- **Velocidad y bajo consumo:** Renderizado por GPU con **GPUI** e I/O completamente asíncrono. Las operaciones pesadas (listado, miniaturas, copias, búsquedas y menú contextual) nunca bloquean la interfaz.
-- **Configuración limpia estilo *Files* (`Ctrl+,`):** Oculta por defecto las páginas experimentales/extras (*Dock*, *Escritorio*, *HyperMouse*, *Complementos*, *Ferry*, *Organizador*, *Estacional* y *Test de velocidad*). Puedes mostrarlas u ocultarlas en cualquier momento con el botón inferior **"Ver experimentales"**.
-- **Inicio (`Home`) limpio y colapsable:** Sin banners promocionales ni tarjetas invasivas. Cada sección (*Acceso rápido*, *Unidades*, *Dispositivos*, *Red*, *Etiquetas*, *Recientes*) es plegable (`▾` / `▸`), muestra su contador y recuerda su estado.
-- **AeroCloud — Gestor Multi-Nube nativo (`rclone` + `WinFsp`):** Página dedicada **Nube** (`Ctrl+,` → *Nube* o `--settings=cloud`) con estado en vivo de `rclone` y `WinFsp`, **cuota real** (`rclone about --json`) en *Nube*, *Inicio*, barra lateral y *Propiedades*, montaje/desmontaje en un clic, auto-montar al iniciar Windows por remoto y conexión rápida para **Google Drive** (con su icono oficial de 4 colores), **Dropbox**, **MEGA**, **OneDrive (rclone)**, **Nextcloud / WebDAV** y **SFTP**.
-- **Tema oficial integrado `"Aero"` + *Aero Icons*:** Paletas oscura (*Aero Midnight*) y clara (*Aero Ice*) más **14 iconos vectoriales SVG propios** (carpetas azul-cian, código, PDF, ZIP/RAR/7z, Markdown, JSON, TOML, imágenes, audio, video y ejecutables) embebidos directamente en el binario (`themes/aero/`).
-- **AeroSpaces (Espacios de trabajo tipo Arc/Zen):** Guarda y restaura grupos completos de pestañas y panel doble desde la sección **Espacios** en la barra lateral o desde `Ctrl+Shift+P` (`aerospaces.json` independiente de `settings.toml`).
-- **Actualizador y Releases Portables propios en GitHub:** `Configuración → Acerca de` y el comprobador apuntan directamente a `Isaac503WT/AeroFiles`, con workflows de CI y publicación automática de **`AeroFiles-Portable-x64.zip`** en cada tag `v*`.
-- **Productividad moderna:**
-  - Pestañas arrastrables y sesiones guardadas (`Ctrl+T`, `Ctrl+W`, `Ctrl+Shift+T`).
-  - Panel doble y comparación de carpetas (`Ctrl+Shift+D`, `Shift+F2`).
-  - Vista previa instantánea con **`Espacio`** (*DirectLook*).
-  - Navegación de archivos comprimidos (**ZIP, RAR, 7z, tar, ISO**) como carpetas.
-  - Ventana de **Propiedades** completa en segundo plano (General, Detalles, Hashes, Seguridad, Compatibilidad, Firmas digitales, Compartir y Personalizar).
-- **Flujo Git integrado en Paleta de Comandos (`Ctrl+Shift+P`):**
-  - Acciones directas y atajos configurables para **Clonar repositorio…** (soporta formato rápido `usuario/repo` de GitHub y abre automáticamente la carpeta clonada), **Inicializar**, **Commit**, **Nueva rama**, **Pull**, **Push**, **Sync** y **Fetch**.
-- **Modo Portable de carpeta única:** Con el marcador `.aerofiles-portable` junto a `AeroFiles.exe`, toda tu configuración, índice y sesiones se guardan en la subcarpeta local `data\` sin tocar `%APPDATA%`.
-- **Integración opcional con Windows:** Abrir carpetas / `Win+E`, auxiliar para tareas de administrador (`rustyfiles-elevated.exe` — *AeroFiles helper for administrator jobs*) y diálogos Abrir/Guardar (`rustyfiles_dialog.dll`).
-- **49 idiomas incluidos** (incluyendo Español de España y Latinoamérica).
+- **Instalador oficial recomendado (`AeroFiles-Setup-x64.exe`):** instalación por usuario (sin pedir admin) con **auto-actualización silenciosa en 1 clic** desde *Configuración → Acerca de*.
+- **Versión portable (`AeroFiles-Portable-x64.zip`):** carpeta única con marcador `.aerofiles-portable` que guarda todo en `data\`.
+- **Descargas y página web:** **[isaac503wt.github.io/AeroFiles](https://isaac503wt.github.io/AeroFiles/)** · **[GitHub Releases](https://github.com/Isaac503WT/AeroFiles/releases/latest)**
 
 ---
 
-## Estructura de la carpeta portable
+## Tour guiado en video v0.4 (con voz y subtítulos)
 
-```text
-AeroFiles/
-├── AeroFiles.exe            # Aplicación principal (optimizada, sin consola)
-├── directlook.exe           # Visor rápido independiente (Espacio)
-├── rustyfiles-elevated.exe  # Auxiliar de administrador (opcional, bajo demanda)
-├── rustyfiles_dialog.dll    # Servidor COM para diálogos Abrir / Guardar (opcional)
-├── AeroFiles.ico            # Icono multi-tamaño (16–256 px)
-├── .aerofiles-portable      # Activa almacenamiento local en ./data
-├── LICENSE                  # Licencia MIT original
-└── data/                    # Configuración, etiquetas, índice y logs (se crea sola)
-```
+🎬 **Reprodúcelo con voz en español y subtítulos sutiles** directamente en la **[landing page oficial](https://isaac503wt.github.io/AeroFiles/#video)** o **[descarga el MP4 HD](docs/showcase/aerofiles-v04-tour.mp4)**.
+
+<p align="center">
+  <a href="https://isaac503wt.github.io/AeroFiles/#video">
+    <img src="docs/showcase/hero.png" alt="Ver tour guiado en español de AeroFiles v0.4" width="94%">
+  </a>
+  <br>
+  <sub><b>Tour v0.4 · 15 temas Aero, Cristal transparente, Aero Drop, Aero Rules, AeroCloud y Aero Profile</b></sub>
+</p>
+
+---
+
+## Galería v0.4
+
+| Galería rápida (15 temas integrados) | Aero Amber (carpetas doradas) |
+| :---: | :---: |
+| <img src="docs/showcase/themes-gallery.png" alt="Galería rápida con 15 temas Aero integrados y chip Nativo" width="100%"> | <img src="docs/showcase/themes-amber.png" alt="Tema Aero Amber con énfasis dorado y carpetas teñidas" width="100%"> |
+| **Aero Sunset (coral cálido)** | **Aero Emerald (verde esmeralda)** |
+| <img src="docs/showcase/themes-sunset.png" alt="Tema Aero Sunset con acento coral" width="100%"> | <img src="docs/showcase/themes-emerald.png" alt="Tema Aero Emerald con iconos verdes" width="100%"> |
+| **AeroCloud + Aero Profile Sync** | **Panel doble (`Ctrl+Shift+D`)** |
+| <img src="docs/showcase/aerocloud-theme.png" alt="AeroCloud multi-nube con cuota real y Aero Profile" width="100%"> | <img src="docs/showcase/dual-pane.png" alt="Panel doble lado a lado con Ctrl+Shift+D" width="100%"> |
+
+---
+
+## Novedades y características principales
+
+- **15 temas oficiales integrados + Galería visual:** *Aero*, *Aero OLED*, *Aero Sunset*, *Aero Amber*, *Aero Crimson*, *Aero Coral*, *Aero Emerald*, *Aero Mint*, *Aero Cyan*, *Aero Ocean*, *Aero Indigo*, *Aero Violet*, *Aero Rose*, *Aero Slate* y *Aero OLED Gold* (`themes/aero*`), todos con modo oscuro/claro, **barra superior transparente sobre Cristal/Glass** y chip **`Nativo`** en *Configuración → Apariencia*.
+- **19 Aero Icons vectoriales SVG:** iconos propios para archivos y carpetas semánticas (`.git/.github`, `crates/src/scripts/tools`, `docs`, `Descargas`, `Imágenes/Música/Vídeos`), con `folder.svg` teñido automáticamente al color de cada tema.
+- **Aero Drop (bandeja de paso flotante):** reúne archivos de distintas carpetas con clic derecho → *Añadir a Aero Drop* o `Ctrl+Shift+P`. Aparece una pastilla flotante abajo a la derecha con conteo en vivo, **Copiar aquí**, **Mover aquí** y **✕**.
+- **Aero Rules (auto-organizador visual):** tarjeta con interruptores en vivo en *Configuración → Archivos* (`aerorules.json`) y botón **Organizar Descargas** en 1 clic (*Documentos*, *Imágenes*, *Comprimidos* e *Instaladores +30 días*).
+- **AeroCloud Multi-Nube + Aero Profile:** monta Google Drive, Dropbox, MEGA, OneDrive, Nextcloud o SFTP vía `rclone + WinFsp` con **cuota real**, envío rápido **Enviar a AeroCloud…** desde el menú contextual y respaldo/restauración en 1 clic de tu configuración completa (`settings.toml`, *AeroSpaces*, *AeroRules* y etiquetas) en `<nube>:AeroFiles-Profile`.
+- **AeroSpaces + Aero Focus:** guarda grupos de pestañas y panel doble en `aerospaces.json` con soporte para **tema propio por espacio** (cambia automáticamente al activar el espacio).
+- **Aero Welcome + Barra inteligente de proyecto + SHA-256:** bienvenida rápida de 1 paso en el primer inicio (`OpenWelcome`), barra contextual para proyectos **Rust / Node / Python / Go / Git** (*Editor*, *Terminal*, *Sync*, *GitHub*) y botón **Copiar SHA-256** en segundo plano desde el inspector lateral.
+- **Instalador oficial + Auto-actualización en 1 clic:** `AeroFiles-Setup-x64.exe` (Inno Setup 6, por usuario, sin admin) descarga e instala silenciosamente las nuevas versiones y reabre tus pestañas guardadas desde *Configuración → Acerca de*.
+- **Velocidad Rust + GPUI:** I/O asíncrono, vista previa instantánea con **`Espacio`** (*DirectLook*), navegación de **ZIP/RAR/7z/tar/ISO**, **Paleta de comandos Git** (`Ctrl+Shift+P`), configuración limpia estilo *Files* y **49 idiomas incluidos**.
 
 ---
 
@@ -81,10 +72,10 @@ AeroFiles/
 |---|---|
 | `Ctrl+T` / `Ctrl+W` / `Ctrl+Shift+T` | Nueva pestaña / Cerrar / Reabrir cerrada |
 | `Ctrl+Shift+D` / `F6` | Activar o alternar panel doble |
-| `Ctrl+Shift+P` / `F1` | Paleta de comandos (incluye acciones Git) |
+| `Ctrl+Shift+P` / `F1` | Paleta de comandos (Git, Aero Drop, Aero Rules, Aero Profile, Bienvenida) |
 | `Espacio` | Vista previa rápida (*DirectLook*) |
 | `Alt+Enter` | Propiedades del archivo o carpeta |
-| `Ctrl+L` o `Alt+D` | Barra de direcciones / ejecutar comandos |
+| `Ctrl+L` / `Alt+D` | Barra de direcciones / ejecutar comandos |
 | `Ctrl+F` | Búsqueda rápida indexada |
 | `Ctrl+H` | Mostrar u ocultar archivos ocultos |
 | `Ctrl+,` | Configuración |
@@ -94,21 +85,19 @@ AeroFiles/
 ## Compilar desde código fuente
 
 ### Requisitos
-- [Rust](https://rustup.rs) 1.95 o superior (`stable-x86_64-pc-windows-msvc`).
-- Visual Studio 2022 / Build Tools con la carga de trabajo **"Desarrollo para el escritorio con C++"**.
-- Windows 10/11 SDK (incluye `rc.exe`).
+- [Rust](https://rustup.rs) 1.95+ (`stable-x86_64-pc-windows-msvc`).
+- Visual Studio 2022 / Build Tools (**Desarrollo para el escritorio con C++**).
+- Windows 10/11 SDK (`rc.exe`).
 
-### Compilación optimizada
 ```powershell
-cargo build --profile fast -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated -p rf-dialog
-```
+# Compilación rápida optimizada
+cargo build --profile fast -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated
+cargo build --profile fast -p rf-dialog
 
-Para una compilación final con LTO completo (ideal para *Releases*):
-```powershell
-cargo build --release -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated -p rf-dialog
+# Compilación final con LTO completo (Releases)
+cargo build --release -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated
+cargo build --release -p rf-dialog
 ```
-
-Si usas el script **`actualizar-portable.ps1`** en la carpeta raíz del proyecto, compila, cierra la instancia previa y actualiza los binarios de la carpeta portable conservando intacta `data\`.
 
 ---
 

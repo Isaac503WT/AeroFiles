@@ -4,7 +4,7 @@
 ;   ISCC.exe /DAppVersion=0.3.0 /DSourceDir=dist\AeroFiles-Setup /DOutputDir=dist\out packaging\aerofiles-setup.iss
 
 #ifndef AppVersion
-  #define AppVersion "0.3.1"
+  #define AppVersion "0.4.0"
 #endif
 
 #ifndef SourceDir

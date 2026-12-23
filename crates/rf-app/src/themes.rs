@@ -34,12 +34,66 @@ pub const COLOR_KEYS: &[&str] = &[
 pub const BUILTIN_AERO: &str = "Aero";
 pub const BUILTIN_AERO_OLED: &str = "Aero OLED";
 pub const BUILTIN_AERO_SUNSET: &str = "Aero Sunset";
-const BUILTIN_AERO_TOML: &str = include_str!("../../../themes/aero/theme.toml");
-const BUILTIN_AERO_OLED_TOML: &str = include_str!("../../../themes/aero-oled/theme.toml");
-const BUILTIN_AERO_SUNSET_TOML: &str = include_str!("../../../themes/aero-sunset/theme.toml");
+
+struct BuiltinThemeDef {
+    name: &'static str,
+    slug: &'static str,
+    toml: &'static str,
+    /// Optional `(top, bottom, flap_highlight, rim_highlight)` hex colors to tint `folder.svg`.
+    folder_tint: Option<(&'static str, &'static str, &'static str, &'static str)>,
+}
+
+const BUILTIN_AERO_THEMES: &[BuiltinThemeDef] = &[
+    BuiltinThemeDef { name: BUILTIN_AERO, slug: "aero", toml: include_str!("../../../themes/aero/theme.toml"), folder_tint: None },
+    BuiltinThemeDef { name: BUILTIN_AERO_OLED, slug: "aero-oled", toml: include_str!("../../../themes/aero-oled/theme.toml"), folder_tint: None },
+    BuiltinThemeDef { name: BUILTIN_AERO_SUNSET, slug: "aero-sunset", toml: include_str!("../../../themes/aero-sunset/theme.toml"), folder_tint: Some(("#FB7185", "#BE123C", "#FECDD3", "#FFE4E6")) },
+    BuiltinThemeDef { name: "Aero Amber", slug: "aero-amber", toml: include_str!("../../../themes/aero-amber/theme.toml"), folder_tint: Some(("#FACC15", "#D97706", "#FEF08A", "#FEF9C3")) },
+    BuiltinThemeDef { name: "Aero Crimson", slug: "aero-crimson", toml: include_str!("../../../themes/aero-crimson/theme.toml"), folder_tint: Some(("#FB7185", "#BE123C", "#FECDD3", "#FFE4E6")) },
+    BuiltinThemeDef { name: "Aero Coral", slug: "aero-coral", toml: include_str!("../../../themes/aero-coral/theme.toml"), folder_tint: Some(("#FB923C", "#C2410C", "#FED7AA", "#FFEDD5")) },
+    BuiltinThemeDef { name: "Aero Emerald", slug: "aero-emerald", toml: include_str!("../../../themes/aero-emerald/theme.toml"), folder_tint: Some(("#34D399", "#047857", "#A7F3D0", "#D1FAE5")) },
+    BuiltinThemeDef { name: "Aero Mint", slug: "aero-mint", toml: include_str!("../../../themes/aero-mint/theme.toml"), folder_tint: Some(("#2DD4BF", "#0F766E", "#99F6E4", "#CCFBF1")) },
+    BuiltinThemeDef { name: "Aero Cyan", slug: "aero-cyan", toml: include_str!("../../../themes/aero-cyan/theme.toml"), folder_tint: Some(("#22D3EE", "#0E7490", "#A5F3FC", "#CFFAFE")) },
+    BuiltinThemeDef { name: "Aero Ocean", slug: "aero-ocean", toml: include_str!("../../../themes/aero-ocean/theme.toml"), folder_tint: Some(("#60A5FA", "#1D4ED8", "#BFDBFE", "#DBEAFE")) },
+    BuiltinThemeDef { name: "Aero Indigo", slug: "aero-indigo", toml: include_str!("../../../themes/aero-indigo/theme.toml"), folder_tint: Some(("#818CF8", "#4338CA", "#C7D2FE", "#E0E7FF")) },
+    BuiltinThemeDef { name: "Aero Violet", slug: "aero-violet", toml: include_str!("../../../themes/aero-violet/theme.toml"), folder_tint: Some(("#A78BFA", "#6D28D9", "#DDD6FE", "#EDE9FE")) },
+    BuiltinThemeDef { name: "Aero Rose", slug: "aero-rose", toml: include_str!("../../../themes/aero-rose/theme.toml"), folder_tint: Some(("#E879F9", "#A21CAF", "#F5D0FE", "#FAE8FF")) },
+    BuiltinThemeDef { name: "Aero Slate", slug: "aero-slate", toml: include_str!("../../../themes/aero-slate/theme.toml"), folder_tint: Some(("#94A3B8", "#475569", "#E2E8F0", "#F1F5F9")) },
+    BuiltinThemeDef { name: "Aero OLED Gold", slug: "aero-oled-gold", toml: include_str!("../../../themes/aero-oled-gold/theme.toml"), folder_tint: Some(("#FACC15", "#CA8A04", "#FEF08A", "#FEF9C3")) },
+];
 
 pub fn is_builtin_aero(name: &str) -> bool {
-    matches!(name, BUILTIN_AERO | BUILTIN_AERO_OLED | BUILTIN_AERO_SUNSET)
+    BUILTIN_AERO_THEMES.iter().any(|t| t.name == name)
+}
+
+/// Returns `(name, dark_bg_hex, accent_hex)` for every built-in Aero theme (for the visual swatch picker).
+pub fn builtin_swatches() -> Vec<(&'static str, u32, u32)> {
+    fn pick_hex(toml: &str, key: &str, fallback: u32) -> u32 {
+        let mut in_dark = false;
+        for line in toml.lines() {
+            let trimmed = line.trim();
+            if trimmed == "[dark]" {
+                in_dark = true;
+                continue;
+            }
+            if trimmed.starts_with('[') {
+                in_dark = false;
+                continue;
+            }
+            if in_dark && let Some(rest) = trimmed.strip_prefix(key) {
+                if let Some(val) = rest.trim().strip_prefix('=').map(str::trim) {
+                    let h = val.trim_matches('"').trim_start_matches('#');
+                    if h.len() >= 6 && let Ok(v) = u32::from_str_radix(&h[..6], 16) {
+                        return v;
+                    }
+                }
+            }
+        }
+        fallback
+    }
+    BUILTIN_AERO_THEMES
+        .iter()
+        .map(|t| (t.name, pick_hex(t.toml, "window_bg", 0x0F172A), pick_hex(t.toml, "accent", 0x38BDF8)))
+        .collect()
 }
 
 const BUILTIN_AERO_ICONS: &[(&str, &str)] = &[
@@ -84,7 +138,7 @@ const BUILTIN_AERO_ICON_ALIASES: &[(&str, &str)] = &[
     ("ts", "js"), ("tsx", "js"), ("jsx", "js"),
 ];
 
-fn builtin_aero_icons_map() -> HashMap<String, PathBuf> {
+fn builtin_aero_icons_map(def: &BuiltinThemeDef) -> HashMap<String, PathBuf> {
     let mut map = HashMap::new();
     let Some(base) = dir().map(|d| d.join(".aero-icons")) else {
         return map;
@@ -100,6 +154,26 @@ fn builtin_aero_icons_map() -> HashMap<String, PathBuf> {
             map.insert(stem.to_string(), p);
         }
     }
+    if let Some((f1, f2, fhi, fhl)) = def.folder_tint {
+        if let Some((_, folder_svg)) = BUILTIN_AERO_ICONS.iter().find(|(s, _)| *s == "folder") {
+            let tinted = folder_svg
+                .replace("#38BDF8", f1)
+                .replace("#0EA5E9", f1)
+                .replace("#0284C7", f2)
+                .replace("#1D4ED8", f2)
+                .replace("#7DD3FC", fhi)
+                .replace("#E0F2FE", fhl);
+            let tint_dir = base.join(def.slug);
+            let _ = std::fs::create_dir_all(&tint_dir);
+            let tp = tint_dir.join("folder.svg");
+            if std::fs::read_to_string(&tp).ok().as_deref() != Some(tinted.as_str()) {
+                let _ = std::fs::write(&tp, &tinted);
+            }
+            if tp.is_file() {
+                map.insert("folder".to_string(), tp);
+            }
+        }
+    }
     for &(alias, target) in BUILTIN_AERO_ICON_ALIASES {
         if let Some(path) = map.get(target).cloned() {
             map.insert(alias.to_string(), path);
@@ -109,14 +183,9 @@ fn builtin_aero_icons_map() -> HashMap<String, PathBuf> {
 }
 
 fn builtin_theme(name: &str) -> Option<Theme> {
-    let toml = match name {
-        BUILTIN_AERO => BUILTIN_AERO_TOML,
-        BUILTIN_AERO_OLED => BUILTIN_AERO_OLED_TOML,
-        BUILTIN_AERO_SUNSET => BUILTIN_AERO_SUNSET_TOML,
-        _ => return None,
-    };
-    let parsed = parse(toml).ok()?;
-    let icons = builtin_aero_icons_map();
+    let def = BUILTIN_AERO_THEMES.iter().find(|t| t.name == name)?;
+    let parsed = parse(def.toml).ok()?;
+    let icons = builtin_aero_icons_map(def);
     Some(Theme { name: name.to_string(), icons, ..parsed })
 }
 
@@ -144,11 +213,7 @@ pub fn dir() -> Option<PathBuf> {
 
 /// The theme folders there, by name (with the built-in Aero themes always listed first).
 pub fn list() -> Vec<String> {
-    let mut v: Vec<String> = vec![
-        BUILTIN_AERO.to_string(),
-        BUILTIN_AERO_OLED.to_string(),
-        BUILTIN_AERO_SUNSET.to_string(),
-    ];
+    let mut v: Vec<String> = BUILTIN_AERO_THEMES.iter().map(|t| t.name.to_string()).collect();
     if let Some(d) = dir() {
         let mut disk: Vec<String> = std::fs::read_dir(d)
             .into_iter()
@@ -470,12 +535,13 @@ accent = \"#4CC3FF\"
 
     #[test]
     fn builtin_aero_theme_has_dark_and_light_palettes() {
-        for name in [BUILTIN_AERO, BUILTIN_AERO_OLED, BUILTIN_AERO_SUNSET] {
-            let t = builtin_theme(name).expect("built-in Aero theme should parse");
-            assert_eq!(t.name, name);
+        assert_eq!(BUILTIN_AERO_THEMES.len(), 15);
+        for def in BUILTIN_AERO_THEMES {
+            let t = builtin_theme(def.name).expect("built-in Aero theme should parse");
+            assert_eq!(t.name, def.name);
             assert!(t.has_both_palettes());
-            assert_eq!(t.dark.len(), COLOR_KEYS.len());
-            assert_eq!(t.light.len(), COLOR_KEYS.len());
+            assert_eq!(t.dark.len(), COLOR_KEYS.len(), "missing dark keys in {}", def.name);
+            assert_eq!(t.light.len(), COLOR_KEYS.len(), "missing light keys in {}", def.name);
         }
         assert!(list().first().is_some_and(|n| n == BUILTIN_AERO));
         assert_eq!(folder_icon_key(".git"), Some("folder-git"));

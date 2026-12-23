@@ -599,6 +599,7 @@ pub fn page_from_arg(name: &str) -> Page {
         "appearance" => Page::Appearance,
         "dock" => Page::Dock,
         "cloud" => Page::Cloud,
+        "files" => Page::Files,
         "filetypes" => Page::FileTypes,
         "hypersearch" => Page::Search,
         "advanced" => Page::Advanced,
@@ -3107,6 +3108,84 @@ fn accent_card(p: &Palette, s: &Settings) -> AnyElement {
     )
 }
 
+/// Visual swatch gallery for all 15 built-in Aero themes (1-click switch with live color preview).
+fn aero_theme_gallery_card(p: &Palette, current: &str) -> AnyElement {
+    let swatches = crate::themes::builtin_swatches();
+    let native_active = current.is_empty();
+    let native_chip = div()
+        .id("aero-swatch-native")
+        .cursor_pointer()
+        .flex()
+        .items_center()
+        .gap_2()
+        .px_2p5()
+        .py_1p5()
+        .rounded(px(8.0))
+        .bg(p.window_bg)
+        .border_1()
+        .border_color(if native_active { p.accent } else { p.border })
+        .hover(|s| s.border_color(p.accent))
+        .on_click(move |_, _, cx| {
+            crate::theme_bundle::select(String::new(), cx);
+        })
+        .child(div().w(px(12.0)).h(px(12.0)).rounded_full().border_1().border_color(p.text_tertiary).flex_shrink_0())
+        .child(
+            div()
+                .text_xs()
+                .text_color(p.text)
+                .when(native_active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                .child(if native_active { "Nativo ✓" } else { "Nativo" }),
+        );
+    let tiles = swatches.into_iter().map(|(name, bg_hex, accent_hex)| {
+        let active = current == name;
+        let bg: Hsla = gpui_kit::rgb(bg_hex).into();
+        let accent: Hsla = gpui_kit::rgb(accent_hex).into();
+        let short = name.strip_prefix("Aero ").unwrap_or(name).to_string();
+        let label = if active { format!("{short} ✓") } else { short };
+        div()
+            .id(SharedString::from(format!("aero-swatch-{name}")))
+            .cursor_pointer()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2p5()
+            .py_1p5()
+            .rounded(px(8.0))
+            .bg(bg)
+            .border_1()
+            .border_color(if active { accent } else { p.border })
+            .hover(|s| s.border_color(accent))
+            .on_click(move |_, _, cx| {
+                crate::theme_bundle::select(name.to_string(), cx);
+            })
+            .child(div().w(px(12.0)).h(px(12.0)).rounded_full().bg(accent).flex_shrink_0())
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(gpui_kit::rgb(0xF8FAFC))
+                    .when(active, |d| d.font_weight(FontWeight::SEMIBOLD))
+                    .child(label),
+            )
+    });
+    v_flex()
+        .w_full()
+        .gap_2()
+        .p_3()
+        .rounded(theme::RADIUS)
+        .bg(p.card_bg)
+        .border_1()
+        .border_color(p.border)
+        .child(
+            div()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(p.text_secondary)
+                .child("Galería rápida Aero (15 temas integrados)"),
+        )
+        .child(div().flex().flex_wrap().gap_1p5().child(native_chip).children(tiles))
+        .into_any_element()
+}
+
 fn backdrop_card(p: &Palette, s: &Settings) -> AnyElement {
     // On a Windows without materials (before Windows 11 22H2, issue 24) the windows are "Solid" whatever was chosen, and that is the
     // one choice shown: a list of four materials that all look the same would be a lie.
@@ -4131,6 +4210,7 @@ fn appearance(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
                 .collect()
         }),
     )));
+    v.push((ag(AppearanceGroup::Theme), aero_theme_gallery_card(p, &s.theme_folder)));
     v.push((ag(AppearanceGroup::Theme), link_row(p, "open-themes", L::FolderOpen, t!("Tema klasörlerini aç"), None, |_, _| {
         if let Some(d) = crate::themes::dir() {
             let _ = std::fs::create_dir_all(&d);
@@ -4951,8 +5031,87 @@ pub fn group_ix(g: &str) -> usize {
     crate::folder_view::GroupBy::ALL.iter().position(|(_, name)| *name == g).unwrap_or(0)
 }
 
+fn aero_rules_card(p: &Palette) -> AnyElement {
+    let store = crate::rules::load();
+    let mut rows = v_flex().w_full().gap_1p5();
+    for (idx, rule) in store.rules.into_iter().enumerate() {
+        let exts = rule
+            .extensions
+            .iter()
+            .take(5)
+            .map(|e| format!(".{e}"))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let age = if rule.min_age_days > 0 { format!(" · +{} días", rule.min_age_days) } else { String::new() };
+        let desc = format!("{exts} → {}{age}", rule.target_folder);
+        let sw_id = SharedString::from(format!("aero-rule-sw-{idx}"));
+        let enabled = rule.enabled;
+        rows = rows.child(
+            h_flex()
+                .w_full()
+                .px_3()
+                .py_2()
+                .gap_3()
+                .items_center()
+                .rounded(px(8.0))
+                .bg(p.tile_bg)
+                .border_1()
+                .border_color(p.divider)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.0))
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(rule.name))
+                        .child(div().text_xs().text_color(p.text_tertiary).truncate().child(desc)),
+                )
+                .child(switch(sw_id, p, enabled, move |_, cx| {
+                    crate::rules::toggle_rule(idx);
+                    cx.refresh_windows();
+                })),
+        );
+    }
+    let dl = crate::rules::downloads_dir();
+    v_flex()
+        .w_full()
+        .gap_2()
+        .p_3()
+        .rounded(theme::RADIUS)
+        .bg(p.card_bg)
+        .border_1()
+        .border_color(p.border)
+        .child(
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .items_center()
+                        .child(Icon::new(L::Sparkles).size(px(15.0)).text_color(p.accent))
+                        .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("Aero Rules (Auto-organizador)")),
+                )
+                .when_some(dl, |d, dir| {
+                    d.child(button("aero-rules-run-dl", p, "Organizar Descargas", move |_, cx| {
+                        let target = dir.clone();
+                        std::thread::spawn(move || {
+                            let s = crate::rules::load();
+                            let r = crate::rules::run_on_dir(&target, &s.rules, false);
+                            log::info!("aero rules downloads: matched={} moved={} skipped={}", r.matched, r.moved, r.skipped);
+                        });
+                        cx.refresh_windows();
+                    }))
+                }),
+        )
+        .child(rows)
+        .into_any_element()
+}
+
 fn files(p: &Palette, s: &Settings, cx: &mut App) -> Vec<AnyElement> {
     let mut v = vec![section(p, t!("Görünüm"))];
+    v.push(aero_rules_card(p));
     let (h, sys, dot) = (s.show_hidden, s.show_system_files, s.show_dot_files);
     let pp = *p;
     v.push(expander(

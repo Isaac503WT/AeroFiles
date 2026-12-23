@@ -17,7 +17,7 @@ pub struct SpaceTab {
     pub right: Option<String>,
 }
 
-/// A named AeroSpace workspace.
+/// A named AeroSpace workspace (with optional Aero Focus theme/view overrides).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AeroSpace {
     pub id: String,
@@ -26,6 +26,10 @@ pub struct AeroSpace {
     pub color: String,
     #[serde(default)]
     pub tabs: Vec<SpaceTab>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub view: Option<String>,
 }
 
 fn default_color() -> String {
@@ -125,7 +129,14 @@ pub fn save_new(name: String, tabs: Vec<SpaceTab>) -> AeroSpace {
     with_store(|s| {
         let id = make_id(&name, &s.spaces);
         let color = SPACE_COLORS[s.spaces.len() % SPACE_COLORS.len()].to_string();
-        let space = AeroSpace { id: id.clone(), name: name.trim().to_string(), color, tabs };
+        let space = AeroSpace {
+            id: id.clone(),
+            name: name.trim().to_string(),
+            color,
+            tabs,
+            theme: None,
+            view: None,
+        };
         s.spaces.push(space.clone());
         s.active_id = Some(id);
         persist_now(s);
@@ -152,6 +163,21 @@ pub fn activate(id: &str) -> Option<Vec<SpaceTab>> {
         persist_now(s);
         Some(tabs)
     })
+}
+
+/// Update the preferred Aero theme for a space (Aero Focus).
+pub fn set_theme(id: &str, theme: Option<String>) {
+    with_store(|s| {
+        if let Some(sp) = s.spaces.iter_mut().find(|sp| sp.id == id) {
+            sp.theme = theme.filter(|t| !t.trim().is_empty());
+            persist_now(s);
+        }
+    });
+}
+
+/// Read the preferred Aero theme stored on a space, if any.
+pub fn theme_of(id: &str) -> Option<String> {
+    with_store(|s| s.spaces.iter().find(|sp| sp.id == id).and_then(|sp| sp.theme.clone()))
 }
 
 /// Remove a saved space by id.
@@ -197,6 +223,8 @@ mod tests {
                     left: r"D:\Explorador Rust\AeroFiles-src".to_string(),
                     right: Some(r"D:\Explorador Rust\AeroFiles".to_string()),
                 }],
+                theme: Some("Aero OLED".to_string()),
+                view: None,
             }],
         };
         save_to(&path, &store).expect("save aerospaces");
@@ -212,6 +240,8 @@ mod tests {
             name: "Trabajo".to_string(),
             color: "#38BDF8".to_string(),
             tabs: vec![],
+            theme: None,
+            view: None,
         }];
         assert_eq!(make_id("Trabajo", &existing), "trabajo-2");
         assert_eq!(make_id("  Proyecto Rust!  ", &existing), "proyecto-rust");

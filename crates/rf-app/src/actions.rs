@@ -160,6 +160,13 @@ gpui_kit::actions!(
         MountAllClouds,
         SaveAeroSpace,
         OpenWelcome,
+        AddToAeroDrop,
+        CopyAeroDropHere,
+        MoveAeroDropHere,
+        ClearAeroDrop,
+        RunAeroRules,
+        BackupProfileToCloud,
+        RestoreProfileFromCloud,
     ]
 );
 

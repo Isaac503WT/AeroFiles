@@ -1,0 +1,221 @@
+//! Aero Rules: smart file organizer persisted in `<config_dir>/aerorules.json`.
+//!
+//! Organizes files matching extension rules (e.g. Downloads cleanup) with dry-run preview
+//! and safe conflict-free moves (never overwrites existing files).
+
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime};
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AeroRule {
+    pub name: String,
+    pub enabled: bool,
+    /// Lowercase extensions without leading dot (e.g. `["pdf", "docx"]`).
+    pub extensions: Vec<String>,
+    /// Target subfolder name created inside the source directory.
+    pub target_folder: String,
+    /// Optional minimum age in days before moving (0 = immediately).
+    #[serde(default)]
+    pub min_age_days: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleStore {
+    pub rules: Vec<AeroRule>,
+}
+
+impl Default for RuleStore {
+    fn default() -> Self {
+        Self {
+            rules: vec![
+                AeroRule {
+                    name: "Documentos".to_string(),
+                    enabled: true,
+                    extensions: vec!["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv"]
+                        .into_iter()
+                        .map(String::from)
+                        .collect(),
+                    target_folder: "Documentos".to_string(),
+                    min_age_days: 0,
+                },
+                AeroRule {
+                    name: "Imágenes".to_string(),
+                    enabled: true,
+                    extensions: vec!["png", "jpg", "jpeg", "webp", "gif", "svg", "bmp"]
+                        .into_iter()
+                        .map(String::from)
+                        .collect(),
+                    target_folder: "Imágenes".to_string(),
+                    min_age_days: 0,
+                },
+                AeroRule {
+                    name: "Comprimidos".to_string(),
+                    enabled: true,
+                    extensions: vec!["zip", "rar", "7z", "tar", "gz"]
+                        .into_iter()
+                        .map(String::from)
+                        .collect(),
+                    target_folder: "Comprimidos".to_string(),
+                    min_age_days: 0,
+                },
+                AeroRule {
+                    name: "Instaladores (+30 días)".to_string(),
+                    enabled: true,
+                    extensions: vec!["exe", "msi", "msix"]
+                        .into_iter()
+                        .map(String::from)
+                        .collect(),
+                    target_folder: "Instaladores".to_string(),
+                    min_age_days: 30,
+                },
+            ],
+        }
+    }
+}
+
+pub fn store_path() -> Option<PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("aerorules.json"))
+}
+
+pub fn load() -> RuleStore {
+    let Some(path) = store_path() else {
+        return RuleStore::default();
+    };
+    if !path.is_file() {
+        let defaults = RuleStore::default();
+        let _ = save_to(&path, &defaults);
+        return defaults;
+    }
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<RuleStore>(s.trim_start_matches('\u{feff}')).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_to(path: &Path, store: &RuleStore) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let json = serde_json::to_string_pretty(store)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    std::fs::write(path, json)
+}
+
+/// Enable or disable a rule by index and persist `aerorules.json`.
+pub fn toggle_rule(index: usize) {
+    let mut store = load();
+    if let Some(r) = store.rules.get_mut(index) {
+        r.enabled = !r.enabled;
+        if let Some(path) = store_path() {
+            let _ = save_to(&path, &store);
+        }
+    }
+}
+
+/// Return the user's Downloads folder if available.
+pub fn downloads_dir() -> Option<PathBuf> {
+    dirs::download_dir()
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunReport {
+    pub matched: usize,
+    pub moved: usize,
+    pub skipped: usize,
+}
+
+/// Match a single filename + modified timestamp against enabled rules.
+pub fn match_rule<'a>(rules: &'a [AeroRule], file_name: &str, age: Duration) -> Option<&'a AeroRule> {
+    let ext = Path::new(file_name).extension()?.to_str()?.to_ascii_lowercase();
+    let age_days = age.as_secs() / 86_400;
+    rules.iter().find(|r| {
+        r.enabled && age_days >= r.min_age_days && r.extensions.iter().any(|e| e.eq_ignore_ascii_case(&ext))
+    })
+}
+
+/// Plan or execute Aero Rules on the top-level files of `dir`.
+pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
+    let mut report = RunReport::default();
+    let now = SystemTime::now();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return report;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        let age = entry
+            .metadata()
+            .ok()
+            .and_then(|m| m.modified().ok())
+            .and_then(|t| now.duration_since(t).ok())
+            .unwrap_or(Duration::ZERO);
+        let Some(rule) = match_rule(rules, name, age) else {
+            continue;
+        };
+        report.matched += 1;
+        if dry_run {
+            continue;
+        }
+        let target_dir = dir.join(&rule.target_folder);
+        if std::fs::create_dir_all(&target_dir).is_err() {
+            report.skipped += 1;
+            continue;
+        }
+        let target = target_dir.join(name);
+        if target.exists() {
+            report.skipped += 1;
+            continue;
+        }
+        match std::fs::rename(&path, &target) {
+            Ok(()) => report.moved += 1,
+            Err(_) => report.skipped += 1,
+        }
+    }
+    report
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{RuleStore, match_rule, run_on_dir};
+
+    #[test]
+    fn matches_extensions_and_respects_age() {
+        let store = RuleStore::default();
+        assert_eq!(match_rule(&store.rules, "reporte.PDF", Duration::ZERO).map(|r| r.target_folder.as_str()), Some("Documentos"));
+        assert_eq!(match_rule(&store.rules, "setup.exe", Duration::from_secs(5 * 86_400)), None);
+        assert_eq!(
+            match_rule(&store.rules, "setup.exe", Duration::from_secs(35 * 86_400)).map(|r| r.target_folder.as_str()),
+            Some("Instaladores")
+        );
+    }
+
+    #[test]
+    fn dry_run_and_execute_move_safely() {
+        let dir = std::env::temp_dir().join(format!("aerofiles-rules-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.pdf"), b"pdf").unwrap();
+        std::fs::write(dir.join("b.png"), b"png").unwrap();
+
+        let store = RuleStore::default();
+        let preview = run_on_dir(&dir, &store.rules, true);
+        assert_eq!(preview.matched, 2);
+        assert_eq!(preview.moved, 0);
+        assert!(dir.join("a.pdf").is_file());
+
+        let done = run_on_dir(&dir, &store.rules, false);
+        assert_eq!(done.moved, 2);
+        assert!(dir.join("Documentos").join("a.pdf").is_file());
+        assert!(dir.join("Imágenes").join("b.png").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

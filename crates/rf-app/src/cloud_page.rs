@@ -332,6 +332,53 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                     .into_any_element(),
             );
         }
+        // Aero Profile card: 1-click cloud backup & restore for settings, AeroSpaces, AeroRules & tags
+        if let Some((first_remote, _, _, _)) = snap.remotes.first() {
+            let r_backup = first_remote.name.clone();
+            let r_restore = first_remote.name.clone();
+            let r_label = first_remote.name.clone();
+            v.push(
+                h_flex()
+                    .w_full()
+                    .px_4()
+                    .py_3()
+                    .gap_3()
+                    .items_center()
+                    .rounded(theme::RADIUS)
+                    .bg(p.card_bg)
+                    .border_1()
+                    .border_color(p.divider)
+                    .child(Icon::new(L::CloudUpload).size(px(18.)).text_color(p.accent).flex_shrink_0())
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(2.))
+                            .child(div().text_sm().font_weight(FontWeight::MEDIUM).text_color(p.text).child("Aero Profile (Sincronización)"))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(p.text_secondary)
+                                    .child(format!("Respalda settings.toml, AeroSpaces, AeroRules y etiquetas en {r_label}:AeroFiles-Profile")),
+                            ),
+                    )
+                    .child(button("aero-profile-backup", p, "Respaldar", move |_, _| {
+                        let r = r_backup.clone();
+                        std::thread::spawn(move || match crate::profile_sync::backup_to_remote(&r) {
+                            Ok(n) => log::info!("aero profile backup: {n} files -> {r}"),
+                            Err(e) => log::warn!("aero profile backup failed: {e}"),
+                        });
+                    }))
+                    .child(button("aero-profile-restore", p, "Restaurar", move |_, _| {
+                        let r = r_restore.clone();
+                        std::thread::spawn(move || match crate::profile_sync::restore_from_remote(&r) {
+                            Ok(()) => log::info!("aero profile restored from {r}"),
+                            Err(e) => log::warn!("aero profile restore failed: {e}"),
+                        });
+                    }))
+                    .into_any_element(),
+            );
+        }
     }
 
     // 3. Conectar nueva nube

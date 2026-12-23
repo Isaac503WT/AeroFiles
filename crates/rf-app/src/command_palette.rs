@@ -155,6 +155,13 @@ fn commands() -> Vec<Cmd> {
         cmd!("AeroCloud: montar todas las nubes", "", L::HardDrive, MountAllClouds),
         cmd!("AeroSpaces: guardar espacio actual…", "", L::Layers, SaveAeroSpace),
         cmd!("AeroFiles: abrir bienvenida…", "", L::Sparkles, OpenWelcome),
+        cmd!("Aero Drop: añadir selección", "", L::Package, AddToAeroDrop),
+        cmd!("Aero Drop: copiar todo aquí", "", L::Copy, CopyAeroDropHere),
+        cmd!("Aero Drop: mover todo aquí", "", L::MoveRight, MoveAeroDropHere),
+        cmd!("Aero Drop: vaciar bandeja", "", L::Trash, ClearAeroDrop),
+        cmd!("Aero Rules: organizar carpeta actual", "", L::Sparkles, RunAeroRules),
+        cmd!("Aero Profile: respaldar en AeroCloud", "", L::CloudUpload, BackupProfileToCloud),
+        cmd!("Aero Profile: restaurar desde AeroCloud", "", L::CloudDownload, RestoreProfileFromCloud),
     ]
 }
 

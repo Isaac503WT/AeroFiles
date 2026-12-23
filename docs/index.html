@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AeroFiles — Explorador de archivos ultrarrápido para Windows</title>
-  <meta name="description" content="AeroFiles es un explorador de archivos nativo para Windows escrito en Rust + GPUI, con AeroCloud multi-nube, AeroSpaces, tema Aero, Git integrado y modo portable.">
+  <title>AeroFiles v0.4 — Explorador de archivos ultrarrápido para Windows</title>
+  <meta name="description" content="AeroFiles es un explorador de archivos nativo para Windows escrito en Rust + GPUI: 15 temas oficiales con barra transparente sobre Cristal, AeroCloud multi-nube, AeroSpaces + Focus, Aero Drop, Aero Rules, Aero Profile y auto-actualización en 1 clic.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://isaac503wt.github.io/AeroFiles/">
-  <meta property="og:title" content="AeroFiles — Explorador de archivos en Rust + GPUI">
-  <meta property="og:description" content="Ultrarrápido, limpio e intuitivo: AeroCloud multi-nube (rclone), AeroSpaces, Aero Icons, panel doble y Git integrado.">
+  <meta property="og:title" content="AeroFiles v0.4 — Explorador de archivos en Rust + GPUI">
+  <meta property="og:description" content="15 temas Aero, Cristal transparente, AeroCloud multi-nube, Aero Drop, Aero Rules, Aero Profile e instalador con auto-actualización en 1 clic.">
   <meta property="og:image" content="https://isaac503wt.github.io/AeroFiles/showcase/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
@@ -16,16 +16,18 @@
   <meta name="twitter:image" content="https://isaac503wt.github.io/AeroFiles/showcase/social-preview.png">
   <style>
     :root {
-      --bg: #050b16;
-      --bg-2: #09172c;
-      --card: rgba(14, 27, 48, 0.72);
-      --card-hover: rgba(20, 38, 66, 0.85);
-      --border: rgba(148, 210, 255, 0.18);
-      --border-strong: rgba(56, 189, 248, 0.42);
+      --bg: #040914;
+      --bg-2: #081326;
+      --card: rgba(12, 23, 42, 0.68);
+      --card-hover: rgba(18, 34, 60, 0.86);
+      --border: rgba(148, 210, 255, 0.16);
       --text: #f1f5f9;
       --muted: #94a3b8;
       --accent: #38bdf8;
       --accent-2: #2563eb;
+      --accent-glow: rgba(56, 189, 248, 0.24);
+      --accent-soft: rgba(56, 189, 248, 0.12);
+      --accent-border: rgba(56, 189, 248, 0.42);
       --radius: 16px;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -34,37 +36,49 @@
       font-family: "Segoe UI Variable Display", "Segoe UI", system-ui, -apple-system, sans-serif;
       color: var(--text);
       background:
-        radial-gradient(ellipse 75% 45% at 50% -5%, rgba(56, 189, 248, 0.22), transparent 65%),
-        radial-gradient(ellipse 55% 45% at 90% 80%, rgba(37, 99, 235, 0.16), transparent 60%),
-        linear-gradient(160deg, var(--bg) 0%, var(--bg-2) 50%, #040a14 100%);
+        radial-gradient(ellipse 75% 42% at 50% -6%, var(--accent-glow), transparent 65%),
+        radial-gradient(ellipse 55% 42% at 88% 72%, rgba(37, 99, 235, 0.14), transparent 60%),
+        linear-gradient(165deg, var(--bg) 0%, var(--bg-2) 55%, #030710 100%);
       min-height: 100vh;
       line-height: 1.55;
       overflow-x: hidden;
+      transition: background 0.35s ease;
     }
     body::before {
       content: "";
       position: fixed;
       inset: 0;
-      background-image: radial-gradient(rgba(148, 197, 255, 0.07) 1px, transparent 1px);
+      background-image: radial-gradient(rgba(148, 197, 255, 0.08) 1px, transparent 1px);
       background-size: 28px 28px;
       pointer-events: none;
-      mask-image: radial-gradient(ellipse 85% 70% at 50% 25%, rgba(0,0,0,0.8), transparent 85%);
-      -webkit-mask-image: radial-gradient(ellipse 85% 70% at 50% 25%, rgba(0,0,0,0.8), transparent 85%);
+      mask-image: radial-gradient(ellipse 88% 70% at 50% 24%, rgba(0,0,0,0.85), transparent 85%);
+      -webkit-mask-image: radial-gradient(ellipse 88% 70% at 50% 24%, rgba(0,0,0,0.85), transparent 85%);
       z-index: 0;
     }
     .container {
       position: relative;
       z-index: 1;
-      max-width: 1120px;
+      max-width: 1140px;
       margin: 0 auto;
       padding: 0 24px;
     }
     header {
-      padding: 22px 0;
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: rgba(4, 9, 20, 0.62);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .nav-inner {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
+      padding: 14px 24px;
+      max-width: 1140px;
+      margin: 0 auto;
     }
     .brand {
       display: inline-flex;
@@ -73,13 +87,13 @@
       text-decoration: none;
       color: var(--text);
       font-weight: 700;
-      font-size: 20px;
+      font-size: 19px;
       letter-spacing: -0.02em;
     }
     .brand-dot {
-      width: 28px;
-      height: 28px;
-      border-radius: 8px;
+      width: 30px;
+      height: 30px;
+      border-radius: 9px;
       background: linear-gradient(135deg, var(--accent), var(--accent-2));
       display: inline-flex;
       align-items: center;
@@ -87,7 +101,17 @@
       font-weight: 800;
       font-size: 15px;
       color: #061526;
-      box-shadow: 0 6px 20px rgba(56, 189, 248, 0.35);
+      box-shadow: 0 6px 20px var(--accent-glow);
+      transition: background 0.25s, box-shadow 0.25s;
+    }
+    .brand-ver {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
     }
     nav { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
     nav a {
@@ -98,10 +122,8 @@
       transition: color 0.15s;
     }
     nav a:hover { color: var(--text); }
-    .hero {
-      padding: 56px 0 36px;
-      text-align: center;
-    }
+
+    .hero { padding: 54px 0 28px; text-align: center; }
     .eyebrow {
       display: inline-flex;
       align-items: center;
@@ -113,23 +135,23 @@
       letter-spacing: 0.06em;
       text-transform: uppercase;
       color: var(--accent);
-      background: rgba(14, 165, 233, 0.12);
-      border: 1px solid rgba(56, 189, 248, 0.30);
-      margin-bottom: 18px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      margin-bottom: 20px;
     }
     h1 {
-      font-size: clamp(36px, 6vw, 60px);
-      line-height: 1.06;
-      letter-spacing: -0.03em;
+      font-size: clamp(38px, 6vw, 64px);
+      line-height: 1.05;
+      letter-spacing: -0.032em;
       font-weight: 800;
-      background: linear-gradient(135deg, #ffffff 0%, #e0f2fe 50%, #7dd3fc 100%);
+      background: linear-gradient(135deg, #ffffff 10%, #e2e8f0 55%, var(--accent) 100%);
       -webkit-background-clip: text;
       background-clip: text;
       color: transparent;
-      margin-bottom: 16px;
+      margin-bottom: 18px;
     }
     .lead {
-      max-width: 680px;
+      max-width: 720px;
       margin: 0 auto 28px;
       font-size: clamp(16px, 2.2vw, 19px);
       color: #cbd5e1;
@@ -150,66 +172,174 @@
       font-size: 15px;
       font-weight: 600;
       text-decoration: none;
-      transition: transform 0.15s, box-shadow 0.15s, background 0.15s;
+      transition: transform 0.15s, box-shadow 0.15s, background 0.15s, border-color 0.15s;
     }
     .btn:hover { transform: translateY(-1px); }
     .btn-primary {
       color: #051324;
-      background: linear-gradient(135deg, #7dd3fc, #38bdf8);
-      box-shadow: 0 12px 32px rgba(56, 189, 248, 0.30);
+      background: var(--accent);
+      box-shadow: 0 12px 32px var(--accent-glow);
     }
-    .btn-primary:hover { box-shadow: 0 16px 38px rgba(56, 189, 248, 0.42); }
+    .btn-primary:hover { filter: brightness(1.06); }
     .btn-secondary {
       color: var(--text);
       background: var(--card);
       border: 1px solid var(--border);
     }
-    .btn-secondary:hover { background: var(--card-hover); border-color: var(--border-strong); }
+    .btn-secondary:hover { background: var(--card-hover); border-color: var(--accent-border); }
     .release-meta {
       font-size: 13px;
       color: var(--muted);
-      margin-bottom: 34px;
+      margin-bottom: 24px;
+    }
+
+    /* Interactive live accent preview bar */
+    .theme-strip {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 8px 14px;
+      border-radius: 999px;
+      background: rgba(12, 23, 42, 0.72);
+      border: 1px solid var(--border);
+      margin-bottom: 30px;
+    }
+    .theme-strip-label {
+      font-size: 12px;
+      color: var(--muted);
+      font-weight: 600;
+      margin-right: 4px;
+    }
+    .swatch {
+      width: 22px;
+      height: 22px;
+      border-radius: 999px;
+      border: 2px solid rgba(255, 255, 255, 0.18);
+      cursor: pointer;
+      transition: transform 0.15s, border-color 0.15s;
+    }
+    .swatch:hover { transform: scale(1.14); }
+    .swatch.active { border-color: #ffffff; transform: scale(1.18); box-shadow: 0 0 0 2px var(--accent-glow); }
+
+    .hero-frame {
+      position: relative;
+      border-radius: calc(var(--radius) + 2px);
+      padding: 6px;
+      background: linear-gradient(135deg, var(--accent-border), rgba(255,255,255,0.06));
+      box-shadow: 0 40px 100px -22px rgba(0, 0, 0, 0.85), 0 0 90px -30px var(--accent-glow);
     }
     .hero-img {
       width: 100%;
-      border-radius: var(--radius);
-      border: 1px solid var(--border);
-      box-shadow: 0 36px 90px -20px rgba(0, 0, 0, 0.8), 0 0 80px -28px rgba(56, 189, 248, 0.30);
+      border-radius: 12px;
       display: block;
     }
-    section { padding: 64px 0 24px; }
-    .sec-title {
-      font-size: clamp(24px, 3.2vw, 32px);
-      font-weight: 700;
+
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+      gap: 14px;
+      margin-top: 28px;
+    }
+    .stat {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px;
+      text-align: center;
+    }
+    .stat strong {
+      display: block;
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--accent);
       letter-spacing: -0.02em;
+    }
+    .stat span { font-size: 13px; color: var(--muted); }
+
+    section { padding: 66px 0 18px; }
+    .sec-title {
+      font-size: clamp(25px, 3.3vw, 34px);
+      font-weight: 800;
+      letter-spacing: -0.022em;
       text-align: center;
       margin-bottom: 10px;
     }
     .sec-sub {
       text-align: center;
       color: var(--muted);
-      max-width: 620px;
-      margin: 0 auto 36px;
+      max-width: 640px;
+      margin: 0 auto 34px;
       font-size: 15px;
     }
+
+    /* Video Showcase */
+    .video-shell {
+      max-width: 980px;
+      margin: 0 auto;
+      padding: 8px;
+      border-radius: calc(var(--radius) + 4px);
+      background: linear-gradient(145deg, var(--accent-border), rgba(255,255,255,0.06));
+      box-shadow: 0 32px 80px -24px rgba(0, 0, 0, 0.85), 0 0 70px -30px var(--accent-glow);
+    }
+    .video-shell video {
+      width: 100%;
+      border-radius: 13px;
+      display: block;
+      background: #040914;
+    }
+    .video-note {
+      text-align: center;
+      margin-top: 12px;
+      font-size: 13px;
+      color: var(--muted);
+    }
+    .video-note a { color: var(--accent); text-decoration: none; }
+    .video-note a:hover { text-decoration: underline; }
+
+    /* Feature grid */
     .grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-      gap: 18px;
+      grid-template-columns: repeat(auto-fit, minmax(265px, 1fr));
+      gap: 16px;
     }
     .card {
       background: var(--card);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       padding: 22px;
+      backdrop-filter: blur(8px);
       transition: border-color 0.15s, background 0.15s, transform 0.15s;
     }
-    .card:hover { border-color: var(--border-strong); background: var(--card-hover); transform: translateY(-2px); }
-    .card h3 { font-size: 17px; margin-bottom: 8px; color: #f8fafc; }
-    .card p { font-size: 14px; color: var(--muted); }
+    .card:hover { border-color: var(--accent-border); background: var(--card-hover); transform: translateY(-2px); }
+    .card-badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--accent);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 2px 8px;
+      border-radius: 999px;
+      margin-bottom: 10px;
+    }
+    .card h3 { font-size: 16.5px; margin-bottom: 8px; color: #f8fafc; }
+    .card p { font-size: 13.8px; color: var(--muted); }
+    .card code {
+      font-size: 12px;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #e2e8f0;
+    }
+
+    /* Gallery */
     .gallery {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(330px, 1fr));
       gap: 18px;
     }
     .shot {
@@ -217,120 +347,191 @@
       border: 1px solid var(--border);
       border-radius: var(--radius);
       overflow: hidden;
-      cursor: pointer;
+      cursor: zoom-in;
       transition: border-color 0.15s, transform 0.15s;
     }
-    .shot:hover { border-color: var(--border-strong); transform: translateY(-2px); }
+    .shot:hover { border-color: var(--accent-border); transform: translateY(-2px); }
     .shot img { width: 100%; display: block; }
     .shot figcaption { padding: 12px 16px; font-size: 13px; color: #cbd5e1; font-weight: 500; }
+
+    /* Lightbox */
     .lightbox {
-      position: fixed; inset: 0; background: rgba(2, 6, 16, 0.90);
+      position: fixed; inset: 0; background: rgba(2, 6, 16, 0.92);
       display: none; align-items: center; justify-content: center;
-      padding: 24px; z-index: 50; cursor: zoom-out;
+      padding: 24px; z-index: 60; cursor: zoom-out;
+      backdrop-filter: blur(8px);
     }
     .lightbox.open { display: flex; }
-    .lightbox img { max-width: 96vw; max-height: 92vh; border-radius: 12px; border: 1px solid var(--border); }
+    .lightbox img { max-width: 96vw; max-height: 92vh; border-radius: 12px; border: 1px solid var(--accent-border); }
+
     footer {
-      margin-top: 64px;
-      padding: 28px 0 44px;
+      margin-top: 70px;
+      padding: 30px 0 46px;
       border-top: 1px solid var(--border);
       text-align: center;
       font-size: 13px;
       color: var(--muted);
     }
-    footer a { color: #7dd3fc; text-decoration: none; }
+    footer a { color: var(--accent); text-decoration: none; }
     footer a:hover { text-decoration: underline; }
+
     @media (max-width: 640px) {
-      header { flex-direction: column; align-items: flex-start; }
+      .nav-inner { flex-direction: column; align-items: flex-start; }
       .hero { padding-top: 32px; }
     }
   </style>
 </head>
 <body>
-  <div class="container">
-    <header>
+  <header>
+    <div class="nav-inner">
       <a class="brand" href="#">
         <span class="brand-dot">A</span>
         <span>AeroFiles</span>
+        <span class="brand-ver">v0.4</span>
       </a>
       <nav>
-        <a href="#funciones">Funciones</a>
-        <a href="#galeria">Capturas</a>
+        <a href="#video">Tour en video</a>
+        <a href="#novedades">Novedades</a>
+        <a href="#galeria">Galería</a>
         <a href="https://github.com/Isaac503WT/AeroFiles/releases">Releases</a>
         <a href="https://github.com/Isaac503WT/AeroFiles">GitHub</a>
       </nav>
-    </header>
+    </div>
+  </header>
 
+  <div class="container">
     <main>
       <section class="hero">
         <span class="eyebrow">Rust + GPUI · Windows x64 · Licencia MIT</span>
-        <h1>Tu explorador de archivos,<br>rápido y sin ruido.</h1>
+        <h1>El explorador de archivos<br>que sí se siente tuyo.</h1>
         <p class="lead">
-          <strong>AeroFiles</strong> combina renderizado por GPU en Rust con una interfaz limpia inspirada en Files,
-          <strong>AeroCloud multi-nube</strong> con cuota real, <strong>AeroSpaces</strong>, tema oficial <em>Aero</em> e iconos vectoriales propios.
+          <strong>AeroFiles v0.4</strong> combina velocidad nativa en Rust con una interfaz limpia sobre Cristal,
+          <strong>15 temas oficiales</strong>, <strong>AeroCloud multi-nube</strong>, <strong>AeroSpaces + Focus</strong>,
+          <strong>Aero Drop</strong>, <strong>Aero Rules</strong> y auto-actualización silenciosa en 1 clic.
         </p>
+
         <div class="cta-row">
-          <a id="download-btn" class="btn btn-primary" href="https://github.com/Isaac503WT/AeroFiles/releases/latest">
-            ⬇ Descargar Portable (x64)
+          <a id="setup-btn" class="btn btn-primary" href="https://github.com/Isaac503WT/AeroFiles/releases/latest">
+            ⬇ Descargar Instalador (Setup.exe)
+          </a>
+          <a id="portable-btn" class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles/releases/latest">
+            📦 Descargar Portable (.zip)
           </a>
           <a class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles">
-            Ver código en GitHub
+            Ver código
           </a>
         </div>
-        <p id="release-meta" class="release-meta">Windows 10/11 · Sin instalador · Carpeta portable única</p>
-        <img class="hero-img" src="showcase/hero.png" alt="AeroFiles — Vista principal">
+        <p id="release-meta" class="release-meta">Windows 10/11 (x64) · Instalador por usuario sin admin · Auto-actualización en 1 clic</p>
+
+        <div class="theme-strip" aria-label="Vista previa interactiva de temas Aero">
+          <span class="theme-strip-label">Prueba los acentos Aero:</span>
+          <button class="swatch active" title="Aero Cyan" style="background:#38bdf8" onclick="setAccent(this,'#38bdf8','#2563eb','rgba(56,189,248,0.24)','rgba(56,189,248,0.12)','rgba(56,189,248,0.42)','showcase/hero.png')"></button>
+          <button class="swatch" title="Aero Amber" style="background:#facc15" onclick="setAccent(this,'#facc15','#d97706','rgba(250,204,21,0.20)','rgba(250,204,21,0.11)','rgba(250,204,21,0.42)','showcase/themes-amber.png')"></button>
+          <button class="swatch" title="Aero Sunset" style="background:#fb7185" onclick="setAccent(this,'#fb7185','#be123c','rgba(251,113,133,0.22)','rgba(251,113,133,0.12)','rgba(251,113,133,0.42)','showcase/themes-sunset.png')"></button>
+          <button class="swatch" title="Aero Emerald" style="background:#34d399" onclick="setAccent(this,'#34d399','#047857','rgba(52,211,153,0.20)','rgba(52,211,153,0.11)','rgba(52,211,153,0.42)','showcase/themes-emerald.png')"></button>
+          <button class="swatch" title="Aero Violet" style="background:#a78bfa" onclick="setAccent(this,'#a78bfa','#6d28d9','rgba(167,139,250,0.22)','rgba(167,139,250,0.12)','rgba(167,139,250,0.42)','showcase/hero.png')"></button>
+        </div>
+
+        <div class="hero-frame">
+          <img id="hero-preview" class="hero-img" src="showcase/hero.png" alt="AeroFiles v0.4 — Vista principal">
+        </div>
+
+        <div class="stats">
+          <div class="stat"><strong>15</strong><span>Temas oficiales integrados</span></div>
+          <div class="stat"><strong>19</strong><span>Aero Icons vectoriales SVG</span></div>
+          <div class="stat"><strong>49</strong><span>Idiomas incluidos</span></div>
+          <div class="stat"><strong>1 clic</strong><span>Auto-actualización nativa</span></div>
+        </div>
       </section>
 
-      <section id="funciones">
-        <h2 class="sec-title">Hecho para diferenciarse</h2>
-        <p class="sec-sub">Todo lo que necesitas para trabajar más rápido con archivos, proyectos de código y nubes.</p>
+      <section id="video">
+        <h2 class="sec-title">Tour guiado en video</h2>
+        <p class="sec-sub">Recorrido narrado en español con subtítulos sutiles mostrando todas las novedades de <strong>AeroFiles v0.4</strong>.</p>
+        <div class="video-shell">
+          <video controls playsinline preload="metadata" poster="showcase/social-preview.png">
+            <source src="showcase/aerofiles-v04-tour.mp4" type="video/mp4">
+            Tu navegador no soporta video HTML5. <a href="showcase/aerofiles-v04-tour.mp4">Descarga el MP4 directamente</a>.
+          </video>
+        </div>
+        <p class="video-note">
+          ¿Prefieres descargarlo? <a href="showcase/aerofiles-v04-tour.mp4" download>Descargar MP4 HD (con voz y subtítulos)</a>
+        </p>
+      </section>
+
+      <section id="novedades">
+        <h2 class="sec-title">Todo lo nuevo en AeroFiles v0.4</h2>
+        <p class="sec-sub">Diseñado desde cero para diferenciarse tanto del Explorador de Windows como de otros gestores.</p>
         <div class="grid">
           <article class="card">
-            <h3>☁️ AeroCloud Multi-Nube</h3>
-            <p>Monta Google Drive, Dropbox, MEGA, OneDrive, Nextcloud o SFTP vía <code>rclone + WinFsp</code> con <strong>cuota real</strong>, auto-montar al iniciar Windows y un clic para conectar.</p>
+            <span class="card-badge">Nuevo v0.4</span>
+            <h3>🎨 Galería de 15 temas + Cristal</h3>
+            <p>Cambia al instante entre <em>Aero</em>, <em>OLED</em>, <em>Sunset</em>, <em>Amber</em>, <em>Emerald</em>, <em>Violet</em> y 9 estilos más, con carpetas SVG teñidas a juego y barra superior transparente sobre Cristal.</p>
           </article>
           <article class="card">
-            <h3>🎨 Tema Aero + Aero Icons</h3>
-            <p>Paletas oficiales <em>Aero Midnight</em> (oscura) y <em>Aero Ice</em> (clara) junto con 14 iconos vectoriales SVG propios embebidos en el binario.</p>
+            <span class="card-badge">Nuevo v0.4</span>
+            <h3>📥 Aero Drop (bandeja flotante)</h3>
+            <p>Reúne archivos de varias carpetas desde el menú contextual o <code>Ctrl+Shift+P</code>. Una pastilla flotante abajo a la derecha te permite copiarlos o moverlos juntos en 1 clic.</p>
           </article>
           <article class="card">
-            <h3>🗂️ AeroSpaces</h3>
-            <p>Espacios de trabajo tipo Arc/Zen para guardar y alternar juegos completos de pestañas y panel doble desde la barra lateral o <code>Ctrl+Shift+P</code>.</p>
+            <span class="card-badge">Nuevo v0.4</span>
+            <h3>🧹 Aero Rules (auto-organizador)</h3>
+            <p>Organiza Descargas en 1 clic con reglas editables e interruptores en vivo en <em>Configuración → Archivos</em> (Documentos, Imágenes, Comprimidos e Instaladores +30 días).</p>
           </article>
           <article class="card">
-            <h3>⚡ Velocidad Rust + GPUI</h3>
-            <p>Renderizado acelerado por GPU e I/O completamente asíncrono. Navega repositorios grandes, archivos ZIP/RAR/7z e ISO sin bloqueos.</p>
+            <span class="card-badge">Nuevo v0.4</span>
+            <h3>☁️ AeroCloud + Aero Profile</h3>
+            <p>Monta Google Drive, Dropbox, MEGA, OneDrive o Nextcloud con <strong>cuota real</strong> y respalda/restaura tu perfil completo (<code>settings.toml</code>, espacios, reglas y etiquetas) en la nube.</p>
           </article>
           <article class="card">
-            <h3>🌿 Flujo Git integrado</h3>
-            <p>Clona (<code>usuario/repo</code>), inicializa, haz commit, crea ramas, pull, push, sync o fetch directamente desde la paleta de comandos.</p>
+            <span class="card-badge">Identidad</span>
+            <h3>🗂️ AeroSpaces + Aero Focus</h3>
+            <p>Guarda grupos completos de pestañas y panel doble en <code>aerospaces.json</code>, ahora con tema de color propio por espacio que se activa automáticamente.</p>
           </article>
           <article class="card">
-            <h3>📦 100 % Portable</h3>
-            <p>Con el marcador <code>.aerofiles-portable</code>, toda tu configuración, sesiones e índice viven dentro de <code>data\</code> sin tocar <code>%APPDATA%</code>.</p>
+            <span class="card-badge">Dev UX</span>
+            <h3>🌿 Barra de proyecto + SHA-256</h3>
+            <p>Franja contextual para repos Rust, Node, Python, Go y Git con botones a Editor, Terminal, Sync y GitHub, más copia de <strong>SHA-256</strong> en 1 clic desde el inspector.</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">Actualizador</span>
+            <h3>⚡ Setup.exe + Auto-Update</h3>
+            <p>Instalador oficial por usuario (sin admin). Desde <em>Configuración → Acerca de</em> descarga y aplica nuevas versiones en silencio y reabre tus pestañas.</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">Motor</span>
+            <h3>🚀 Rust + GPUI nativo</h3>
+            <p>Renderizado acelerado por GPU, I/O asíncrono, vista previa instantánea (<code>Espacio</code>), navegación de ZIP/RAR/7z/ISO y modo 100 % portable opcional.</p>
           </article>
         </div>
       </section>
 
       <section id="galeria">
-        <h2 class="sec-title">Galería</h2>
-        <p class="sec-sub">Haz clic en cualquier captura para ampliarla.</p>
+        <h2 class="sec-title">Galería v0.4</h2>
+        <p class="sec-sub">Haz clic en cualquier captura para verla en pantalla completa.</p>
         <div class="gallery">
           <figure class="shot" onclick="openBox(this)">
-            <img src="showcase/aerocloud-theme.png" alt="AeroCloud multi-nube con tema oficial Aero Midnight">
-            <figcaption>AeroCloud Multi-Nube + tema oficial Aero Midnight</figcaption>
+            <img src="showcase/themes-gallery.png" alt="Galería rápida con 15 temas Aero integrados">
+            <figcaption>Galería rápida Aero — 15 temas integrados + Nativo</figcaption>
           </figure>
           <figure class="shot" onclick="openBox(this)">
-            <img src="showcase/home-clean.png" alt="Inicio limpio y colapsable con Google Drive">
-            <figcaption>Inicio limpio, secciones plegables y Google Drive</figcaption>
+            <img src="showcase/themes-amber.png" alt="Tema Aero Amber con carpetas doradas">
+            <figcaption>Aero Amber — acento dorado y carpetas teñidas a juego</figcaption>
+          </figure>
+          <figure class="shot" onclick="openBox(this)">
+            <img src="showcase/themes-sunset.png" alt="Tema Aero Sunset con acento coral">
+            <figcaption>Aero Sunset — paleta cálida coral y barra de proyecto</figcaption>
+          </figure>
+          <figure class="shot" onclick="openBox(this)">
+            <img src="showcase/themes-emerald.png" alt="Tema Aero Emerald con carpetas verdes">
+            <figcaption>Aero Emerald — tono esmeralda e iconos semánticos</figcaption>
+          </figure>
+          <figure class="shot" onclick="openBox(this)">
+            <img src="showcase/aerocloud-theme.png" alt="AeroCloud Multi-Nube y Aero Profile Sync">
+            <figcaption>AeroCloud Multi-Nube + tarjeta Aero Profile (Respaldar/Restaurar)</figcaption>
           </figure>
           <figure class="shot" onclick="openBox(this)">
             <img src="showcase/dual-pane.png" alt="Panel doble lado a lado">
-            <figcaption>Panel doble con Ctrl+Shift+D</figcaption>
-          </figure>
-          <figure class="shot" onclick="openBox(this)">
-            <img src="showcase/command-palette-git.png" alt="Paleta de comandos con acciones Git">
-            <figcaption>Paleta de comandos y acciones Git (Ctrl+Shift+P)</figcaption>
+            <figcaption>Panel doble lado a lado con Ctrl+Shift+D</figcaption>
           </figure>
         </div>
       </section>
@@ -351,28 +552,48 @@
   </div>
 
   <script>
+    function setAccent(btn, accent, accent2, glow, soft, border, previewSrc) {
+      const root = document.documentElement.style;
+      root.setProperty('--accent', accent);
+      root.setProperty('--accent-2', accent2);
+      root.setProperty('--accent-glow', glow);
+      root.setProperty('--accent-soft', soft);
+      root.setProperty('--accent-border', border);
+      document.querySelectorAll('.swatch').forEach(el => el.classList.remove('active'));
+      btn.classList.add('active');
+      const img = document.getElementById('hero-preview');
+      if (img && previewSrc) img.src = previewSrc;
+    }
+
     function openBox(fig) {
       const img = fig.querySelector('img');
       document.getElementById('lightbox-img').src = img.src;
       document.getElementById('lightbox').classList.add('open');
     }
+
     fetch('https://api.github.com/repos/Isaac503WT/AeroFiles/releases/latest')
       .then(r => r.ok ? r.json() : null)
       .then(rel => {
         if (!rel || !rel.tag_name) return;
-        const zip = (rel.assets || []).find(a => a.name && a.name.endsWith('.zip'));
-        const btn = document.getElementById('download-btn');
+        const assets = rel.assets || [];
+        const exe = assets.find(a => a.name && a.name.toLowerCase().endsWith('.exe'));
+        const zip = assets.find(a => a.name && a.name.toLowerCase().endsWith('.zip'));
+        const setupBtn = document.getElementById('setup-btn');
+        const portableBtn = document.getElementById('portable-btn');
         const meta = document.getElementById('release-meta');
-        if (zip) {
-          btn.href = zip.browser_download_url;
-          btn.textContent = `⬇ Descargar ${rel.tag_name} Portable (x64)`;
-          const mb = (zip.size / (1024 * 1024)).toFixed(1);
-          meta.textContent = `Última versión: ${rel.tag_name} · ${mb} MB · Windows 10/11 (x64)`;
-        } else {
-          btn.href = rel.html_url || btn.href;
-          btn.textContent = `⬇ Ver ${rel.tag_name} en GitHub`;
-          meta.textContent = `Última versión: ${rel.tag_name} · Windows 10/11 (x64)`;
+        const parts = [`Última versión: ${rel.tag_name}`];
+        if (exe) {
+          setupBtn.href = exe.browser_download_url;
+          setupBtn.textContent = `⬇ Descargar ${rel.tag_name} (Setup.exe)`;
+          parts.push(`Setup ${(exe.size / (1024 * 1024)).toFixed(1)} MB`);
         }
+        if (zip) {
+          portableBtn.href = zip.browser_download_url;
+          portableBtn.textContent = `📦 Portable (.zip)`;
+          parts.push(`Portable ${(zip.size / (1024 * 1024)).toFixed(1)} MB`);
+        }
+        parts.push('Windows 10/11 (x64)');
+        meta.textContent = parts.join(' · ');
       })
       .catch(() => {});
   </script>

@@ -8917,6 +8917,15 @@ impl FolderView {
         self.acted_on().into_iter().filter_map(|i| self.shell_items.get(i as usize).cloned()).collect()
     }
 
+    /// The selected filesystem paths in list order (used by Aero Drop).
+    pub(crate) fn selected_paths(&self) -> Vec<PathBuf> {
+        let Some(base) = self.location().path() else { return Vec::new() };
+        self.acted_on()
+            .into_iter()
+            .filter_map(|i| self.entries.get(i as usize).map(|e| base.join(&*e.name)))
+            .collect()
+    }
+
     /// The item's new path when it was just renamed and the rename has not landed on the disk yet.
     fn pending_rename(&self, ei: u32) -> Option<PathBuf> {
         let (old, new) = self.renamed.as_ref()?;
