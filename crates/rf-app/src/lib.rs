@@ -91,6 +91,7 @@ mod welcome;
 mod drop_tray;
 mod rules;
 mod profile_sync;
+mod compare;
 mod project_bar;
 mod prompt;
 mod text_menu;

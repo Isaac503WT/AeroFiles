@@ -38,6 +38,35 @@ pub fn existing_profile_files(local_dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Persist last backup timestamp inside `<config_dir>/aeroprofile.json`.
+fn meta_path() -> Option<PathBuf> {
+    crate::settings::app_dir().map(|d| d.join("aeroprofile.json"))
+}
+
+pub fn record_backup_now(remote: &str, count: usize) {
+    let Some(path) = meta_path() else { return };
+    let when = chrono::Local::now().format("%Y-%m-%d %H:%M").to_string();
+    let json = serde_json::json!({
+        "last_backup_at": when,
+        "remote": remote,
+        "files": count,
+    });
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _ = std::fs::write(path, json.to_string());
+}
+
+/// Return a human-readable Spanish label for the last backup, if any.
+pub fn last_backup_label() -> Option<String> {
+    let path = meta_path()?;
+    let txt = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(txt.trim_start_matches('\u{feff}')).ok()?;
+    let when = v.get("last_backup_at")?.as_str()?;
+    let remote = v.get("remote").and_then(|r| r.as_str()).unwrap_or("nube");
+    Some(format!("Último respaldo: {when} ({remote})"))
+}
+
 /// Back up existing profile files to `<remote>:AeroFiles-Profile` via `rclone`.
 pub fn backup_to_remote(remote: &str) -> Result<usize, String> {
     let Some(rclone) = crate::gdrive::rclone_exe() else {
@@ -62,6 +91,7 @@ pub fn backup_to_remote(remote: &str) -> Result<usize, String> {
         }
         copied += 1;
     }
+    record_backup_now(remote, copied);
     Ok(copied)
 }
 

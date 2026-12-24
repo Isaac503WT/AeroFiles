@@ -162,6 +162,7 @@ fn commands() -> Vec<Cmd> {
         cmd!("Aero Rules: organizar carpeta actual", "", L::Sparkles, RunAeroRules),
         cmd!("Aero Profile: respaldar en AeroCloud", "", L::CloudUpload, BackupProfileToCloud),
         cmd!("Aero Profile: restaurar desde AeroCloud", "", L::CloudDownload, RestoreProfileFromCloud),
+        cmd!("Aero Compare: comparar panel doble", "", L::Columns2, CompareDualPanes),
     ]
 }
 

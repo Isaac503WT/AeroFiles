@@ -3176,11 +3176,40 @@ fn aero_theme_gallery_card(p: &Palette, current: &str) -> AnyElement {
         .border_1()
         .border_color(p.border)
         .child(
-            div()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(p.text_secondary)
-                .child("Galería rápida Aero (15 temas integrados)"),
+            h_flex()
+                .w_full()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(p.text_secondary)
+                        .child("Galería rápida Aero (15 temas integrados)"),
+                )
+                .child(button("aero-theme-import-btn", p, "Importar .toml…", |_, _| {
+                    std::thread::spawn(|| {
+                        let script = concat!(
+                            "Add-Type -AssemblyName System.Windows.Forms;",
+                            "$d = New-Object System.Windows.Forms.OpenFileDialog;",
+                            "$d.Filter = 'Tema AeroFiles (*.toml)|*.toml';",
+                            "if ($d.ShowDialog() -eq 'OK') { Write-Output $d.FileName }"
+                        );
+                        if let Ok(out) = std::process::Command::new("powershell")
+                            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", script])
+                            .output()
+                        {
+                            let chosen = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                            if !chosen.is_empty() {
+                                match crate::themes::import_theme_toml(std::path::Path::new(&chosen)) {
+                                    Ok(name) => log::info!("imported theme: {name}"),
+                                    Err(e) => log::warn!("theme import failed: {e}"),
+                                }
+                            }
+                        }
+                    });
+                })),
         )
         .child(div().flex().flex_wrap().gap_1p5().child(native_chip).children(tiles))
         .into_any_element()
@@ -5045,13 +5074,14 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
         let age = if rule.min_age_days > 0 { format!(" · +{} días", rule.min_age_days) } else { String::new() };
         let desc = format!("{exts} → {}{age}", rule.target_folder);
         let sw_id = SharedString::from(format!("aero-rule-sw-{idx}"));
+        let rm_id = SharedString::from(format!("aero-rule-rm-{idx}"));
         let enabled = rule.enabled;
         rows = rows.child(
             h_flex()
                 .w_full()
                 .px_3()
                 .py_2()
-                .gap_3()
+                .gap_2()
                 .items_center()
                 .rounded(px(8.0))
                 .bg(p.tile_bg)
@@ -5068,10 +5098,52 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                 .child(switch(sw_id, p, enabled, move |_, cx| {
                     crate::rules::toggle_rule(idx);
                     cx.refresh_windows();
-                })),
+                }))
+                .child(
+                    div()
+                        .id(rm_id)
+                        .cursor_pointer()
+                        .px_1p5()
+                        .py_0p5()
+                        .rounded(px(6.0))
+                        .text_xs()
+                        .text_color(p.text_tertiary)
+                        .hover(|s| s.text_color(p.danger).bg(p.hover))
+                        .on_click(move |_, _, cx| {
+                            crate::rules::remove_rule(idx);
+                            cx.refresh_windows();
+                        })
+                        .child("✕"),
+                ),
         );
     }
     let dl = crate::rules::downloads_dir();
+    let dl_preview = dl.clone();
+    let preview_msg = crate::rules::last_preview();
+    let preset_chip = |id: &'static str, label: &'static str, kind: &'static str| {
+        div()
+            .id(id)
+            .cursor_pointer()
+            .px_2p5()
+            .py_1()
+            .rounded(px(7.0))
+            .text_xs()
+            .bg(p.tile_bg)
+            .text_color(p.text_secondary)
+            .border_1()
+            .border_color(p.border)
+            .hover(|s| s.border_color(p.accent).text_color(p.text))
+            .on_click(move |_, _, cx| {
+                if let Some(rule) = crate::rules::preset_rule(kind) {
+                    let added = crate::rules::add_rule(rule);
+                    if !added {
+                        crate::rules::set_last_preview(format!("La regla '{label}' ya existe."));
+                    }
+                    cx.refresh_windows();
+                }
+            })
+            .child(format!("+ {label}"))
+    };
     v_flex()
         .w_full()
         .gap_2()
@@ -5093,19 +5165,55 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                         .child(Icon::new(L::Sparkles).size(px(15.0)).text_color(p.accent))
                         .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child("Aero Rules (Auto-organizador)")),
                 )
-                .when_some(dl, |d, dir| {
-                    d.child(button("aero-rules-run-dl", p, "Organizar Descargas", move |_, cx| {
-                        let target = dir.clone();
-                        std::thread::spawn(move || {
-                            let s = crate::rules::load();
-                            let r = crate::rules::run_on_dir(&target, &s.rules, false);
-                            log::info!("aero rules downloads: matched={} moved={} skipped={}", r.matched, r.moved, r.skipped);
-                        });
-                        cx.refresh_windows();
-                    }))
-                }),
+                .child(
+                    h_flex()
+                        .gap_1p5()
+                        .items_center()
+                        .when_some(dl_preview, |d, dir| {
+                            d.child(button("aero-rules-preview-dl", p, "Previsualizar", move |_, cx| {
+                                let s = crate::rules::load();
+                                let r = crate::rules::run_on_dir(&dir, &s.rules, true);
+                                let msg = if r.matched == 0 {
+                                    "Descargas ya está ordenado (0 coincidencias).".to_string()
+                                } else {
+                                    format!("Vista previa: se moverían {} archivo(s) en Descargas.", r.matched)
+                                };
+                                crate::rules::set_last_preview(msg);
+                                cx.refresh_windows();
+                            }))
+                        })
+                        .when_some(dl, |d, dir| {
+                            d.child(button("aero-rules-run-dl", p, "Organizar Descargas", move |_, cx| {
+                                let target = dir.clone();
+                                std::thread::spawn(move || {
+                                    let s = crate::rules::load();
+                                    let r = crate::rules::run_on_dir(&target, &s.rules, false);
+                                    crate::rules::set_last_preview(format!(
+                                        "Listo: {} movidos, {} omitidos.",
+                                        r.moved, r.skipped
+                                    ));
+                                    log::info!("aero rules downloads: matched={} moved={} skipped={}", r.matched, r.moved, r.skipped);
+                                });
+                                cx.refresh_windows();
+                            }))
+                        }),
+                ),
         )
+        .when_some(preview_msg, |d, msg| {
+            d.child(div().text_xs().text_color(p.accent).child(msg))
+        })
         .child(rows)
+        .child(
+            h_flex()
+                .w_full()
+                .gap_1p5()
+                .pt_1()
+                .items_center()
+                .child(div().text_xs().text_color(p.text_tertiary).child("Añadir rápida:"))
+                .child(preset_chip("aero-rule-add-videos", "Vídeos", "videos"))
+                .child(preset_chip("aero-rule-add-audio", "Audio", "audio"))
+                .child(preset_chip("aero-rule-add-code", "Código", "code")),
+        )
         .into_any_element()
 }
 

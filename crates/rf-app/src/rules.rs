@@ -103,6 +103,8 @@ pub fn save_to(path: &Path, store: &RuleStore) -> std::io::Result<()> {
     std::fs::write(path, json)
 }
 
+static LAST_PREVIEW: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 /// Enable or disable a rule by index and persist `aerorules.json`.
 pub fn toggle_rule(index: usize) {
     let mut store = load();
@@ -112,6 +114,68 @@ pub fn toggle_rule(index: usize) {
             let _ = save_to(&path, &store);
         }
     }
+}
+
+/// Remove a rule by index and persist `aerorules.json`.
+pub fn remove_rule(index: usize) {
+    let mut store = load();
+    if index < store.rules.len() {
+        store.rules.remove(index);
+        if let Some(path) = store_path() {
+            let _ = save_to(&path, &store);
+        }
+    }
+}
+
+/// Add a rule if one with the same name doesn't already exist.
+pub fn add_rule(rule: AeroRule) -> bool {
+    let mut store = load();
+    if store.rules.iter().any(|r| r.name.eq_ignore_ascii_case(&rule.name)) {
+        return false;
+    }
+    store.rules.push(rule);
+    if let Some(path) = store_path() {
+        let _ = save_to(&path, &store);
+    }
+    true
+}
+
+/// Quick preset rule builders for common categories.
+pub fn preset_rule(kind: &str) -> Option<AeroRule> {
+    match kind {
+        "videos" => Some(AeroRule {
+            name: "Vídeos".to_string(),
+            enabled: true,
+            extensions: vec!["mp4", "mkv", "mov", "avi", "webm"].into_iter().map(String::from).collect(),
+            target_folder: "Vídeos".to_string(),
+            min_age_days: 0,
+        }),
+        "audio" => Some(AeroRule {
+            name: "Audio".to_string(),
+            enabled: true,
+            extensions: vec!["mp3", "wav", "flac", "ogg", "m4a"].into_iter().map(String::from).collect(),
+            target_folder: "Audio".to_string(),
+            min_age_days: 0,
+        }),
+        "code" => Some(AeroRule {
+            name: "Código".to_string(),
+            enabled: true,
+            extensions: vec!["rs", "py", "js", "ts", "json", "toml", "md"].into_iter().map(String::from).collect(),
+            target_folder: "Código".to_string(),
+            min_age_days: 0,
+        }),
+        _ => None,
+    }
+}
+
+/// Store the latest dry-run preview message shown in `aero_rules_card`.
+pub fn set_last_preview(msg: String) {
+    *LAST_PREVIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg);
+}
+
+/// Read the latest dry-run preview message, if any.
+pub fn last_preview() -> Option<String> {
+    LAST_PREVIEW.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 /// Return the user's Downloads folder if available.

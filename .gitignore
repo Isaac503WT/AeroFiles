@@ -10,3 +10,7 @@
 /macos/Sources/rf_macFFI/include/
 /crates/rf-mac/target/
 /.agent-screenshots/
+
+# Graphify local knowledge graph
+graphify-out/
+

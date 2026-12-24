@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use gpui_kit::assets::IconName as L;
-use gpui_kit::component::{Icon, h_flex};
+use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder;
-use gpui_kit::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, StatefulInteractiveElement, Styled, div, px};
+use gpui_kit::{AnyElement, App, FontWeight, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div, px};
 
 use crate::theme::{self, Palette};
 
@@ -170,24 +170,66 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Floating bottom-right Aero Drop pill shown whenever at least one item is staged.
+/// Create a `.zip` archive in `dest_dir` containing all staged items (via Windows built-in `tar.exe -a`).
+pub fn zip_all_to(items: &[PathBuf], dest_dir: &Path) -> Result<PathBuf, String> {
+    if items.is_empty() {
+        return Err("Aero Drop está vacío.".to_string());
+    }
+    let mut target = dest_dir.join("AeroDrop.zip");
+    if target.exists() {
+        for n in 2..=999 {
+            let cand = dest_dir.join(format!("AeroDrop-{n}.zip"));
+            if !cand.exists() {
+                target = cand;
+                break;
+            }
+        }
+    }
+    let mut cmd = std::process::Command::new("tar.exe");
+    cmd.arg("-a").arg("-c").arg("-f").arg(&target);
+    for p in items {
+        if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
+            cmd.arg("-C").arg(parent).arg(name);
+        }
+    }
+    let out = cmd.output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr);
+        return Err(err.trim().to_string());
+    }
+    Ok(target)
+}
+
+/// Floating bottom-right Aero Drop 2.0 pill + expandable item drawer.
 pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyElement> {
-    let (_, items) = snapshot();
+    let (open, items) = snapshot();
     if items.is_empty() {
         return None;
     }
     let count = items.len();
-    let label = if count == 1 { "Aero Drop · 1 elemento".to_string() } else { format!("Aero Drop · {count} elementos") };
+    let bytes = total_bytes(&items);
+    let size_part = if bytes > 0 { format!(" · {}", rf_core::format::size(bytes)) } else { String::new() };
+    let chevron = if open { "▾" } else { "▸" };
+    let label = if count == 1 {
+        format!("Aero Drop · 1{size_part} {chevron}")
+    } else {
+        format!("Aero Drop · {count}{size_part} {chevron}")
+    };
+
     let copy_dest = dest.clone();
-    let move_dest = dest;
+    let move_dest = dest.clone();
+    let zip_dest = dest;
     let copy_items = items.clone();
-    let move_items = items;
+    let move_items = items.clone();
+    let zip_items = items.clone();
+    let cloud_items = items.clone();
+    let first_remote = crate::gdrive::list_all_remotes().into_iter().next().map(|r| r.name);
 
     let action_btn = |id: &'static str, text: &'static str, accent: bool| {
         div()
             .id(id)
             .cursor_pointer()
-            .px_2p5()
+            .px_2()
             .py_1()
             .rounded(px(7.0))
             .text_xs()
@@ -200,63 +242,167 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
             .child(text)
     };
 
+    let drawer = open.then(|| {
+        let mut list = v_flex()
+            .w_full()
+            .max_w(px(360.0))
+            .gap_1()
+            .p_2()
+            .rounded(theme::RADIUS)
+            .bg(p.card_bg)
+            .border_1()
+            .border_color(p.border)
+            .shadow_lg();
+        for (i, path) in items.iter().take(8).enumerate() {
+            let name = path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| path.to_string_lossy().into_owned());
+            let rm_path = path.clone();
+            list = list.child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .py_1()
+                    .rounded(px(6.0))
+                    .bg(p.tile_bg)
+                    .child(
+                        Icon::new(if path.is_dir() { L::Folder } else { L::File })
+                            .size(px(13.0))
+                            .text_color(p.text_secondary)
+                            .flex_shrink_0(),
+                    )
+                    .child(div().flex_1().min_w_0().truncate().text_xs().text_color(p.text).child(name))
+                    .child(
+                        div()
+                            .id(SharedString::from(format!("aero-drop-rm-{i}")))
+                            .cursor_pointer()
+                            .px_1()
+                            .text_xs()
+                            .text_color(p.text_tertiary)
+                            .hover(|s| s.text_color(p.danger))
+                            .on_click(move |_, _, cx| {
+                                remove(&rm_path);
+                                cx.refresh_windows();
+                            })
+                            .child("✕"),
+                    ),
+            );
+        }
+        if count > 8 {
+            list = list.child(
+                div()
+                    .px_2()
+                    .text_xs()
+                    .text_color(p.text_tertiary)
+                    .child(format!("+{} elementos más…", count - 8)),
+            );
+        }
+        list
+    });
+
     Some(
         div()
             .absolute()
             .bottom(px(36.0))
             .right(px(16.0))
             .child(
-                h_flex()
-                    .items_center()
-                    .gap_2()
-                    .px_3()
-                    .py_2()
-                    .rounded(theme::RADIUS)
-                    .bg(p.card_bg)
-                    .border_1()
-                    .border_color(p.accent)
-                    .shadow_lg()
-                    .child(Icon::new(L::Package).size(px(15.0)).text_color(p.accent).flex_shrink_0())
-                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label))
-                    .when_some(copy_dest, |d, target| {
-                        d.child(action_btn("aero-drop-pill-copy", "Copiar aquí", true).on_click(move |_, _, cx| {
-                            let list = copy_items.clone();
-                            let dst = target.clone();
-                            std::thread::spawn(move || {
-                                let (ok, err) = copy_all_to(&list, &dst);
-                                log::info!("aero drop pill copy: ok={ok}, err={err}");
-                            });
-                            clear();
-                            cx.refresh_windows();
-                        }))
-                    })
-                    .when_some(move_dest, |d, target| {
-                        d.child(action_btn("aero-drop-pill-move", "Mover aquí", false).on_click(move |_, _, cx| {
-                            let list = move_items.clone();
-                            let dst = target.clone();
-                            std::thread::spawn(move || {
-                                let (ok, err) = move_all_to(&list, &dst);
-                                log::info!("aero drop pill move: ok={ok}, err={err}");
-                            });
-                            clear();
-                            cx.refresh_windows();
-                        }))
-                    })
+                v_flex()
+                    .items_end()
+                    .gap_1p5()
+                    .when_some(drawer, |d, el| d.child(el))
                     .child(
-                        div()
-                            .id("aero-drop-pill-clear")
-                            .cursor_pointer()
-                            .px_1p5()
-                            .py_0p5()
-                            .rounded(px(6.0))
-                            .text_xs()
-                            .text_color(p.text_secondary)
-                            .hover(|s| s.bg(p.hover).text_color(p.text))
-                            .on_click(|_, _, cx| {
-                                clear();
-                                cx.refresh_windows();
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_3()
+                            .py_2()
+                            .rounded(theme::RADIUS)
+                            .bg(p.card_bg)
+                            .border_1()
+                            .border_color(p.accent)
+                            .shadow_lg()
+                            .child(
+                                h_flex()
+                                    .id("aero-drop-pill-toggle")
+                                    .cursor_pointer()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .pr_1()
+                                    .on_click(|_, _, cx| {
+                                        toggle_open();
+                                        cx.refresh_windows();
+                                    })
+                                    .child(Icon::new(L::Package).size(px(15.0)).text_color(p.accent).flex_shrink_0())
+                                    .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label)),
+                            )
+                            .when_some(copy_dest, |d, target| {
+                                d.child(action_btn("aero-drop-pill-copy", "Copiar", true).on_click(move |_, _, cx| {
+                                    let list = copy_items.clone();
+                                    let dst = target.clone();
+                                    std::thread::spawn(move || {
+                                        let (ok, err) = copy_all_to(&list, &dst);
+                                        log::info!("aero drop pill copy: ok={ok}, err={err}");
+                                    });
+                                    clear();
+                                    cx.refresh_windows();
+                                }))
                             })
-                            .child("✕"),
+                            .when_some(move_dest, |d, target| {
+                                d.child(action_btn("aero-drop-pill-move", "Mover", false).on_click(move |_, _, cx| {
+                                    let list = move_items.clone();
+                                    let dst = target.clone();
+                                    std::thread::spawn(move || {
+                                        let (ok, err) = move_all_to(&list, &dst);
+                                        log::info!("aero drop pill move: ok={ok}, err={err}");
+                                    });
+                                    clear();
+                                    cx.refresh_windows();
+                                }))
+                            })
+                            .when_some(zip_dest, |d, target| {
+                                d.child(action_btn("aero-drop-pill-zip", "ZIP", false).on_click(move |_, _, cx| {
+                                    let list = zip_items.clone();
+                                    let dst = target.clone();
+                                    std::thread::spawn(move || match zip_all_to(&list, &dst) {
+                                        Ok(p) => log::info!("aero drop zip created: {}", p.display()),
+                                        Err(e) => log::warn!("aero drop zip failed: {e}"),
+                                    });
+                                    clear();
+                                    cx.refresh_windows();
+                                }))
+                            })
+                            .when_some(first_remote, |d, remote| {
+                                d.child(action_btn("aero-drop-pill-cloud", "Nube", false).on_click(move |_, _, cx| {
+                                    let list = cloud_items.clone();
+                                    let r = remote.clone();
+                                    std::thread::spawn(move || {
+                                        for src in list {
+                                            crate::gdrive::copy_to_remote(src, r.clone());
+                                        }
+                                    });
+                                    clear();
+                                    cx.refresh_windows();
+                                }))
+                            })
+                            .child(
+                                div()
+                                    .id("aero-drop-pill-clear")
+                                    .cursor_pointer()
+                                    .px_1p5()
+                                    .py_0p5()
+                                    .rounded(px(6.0))
+                                    .text_xs()
+                                    .text_color(p.text_secondary)
+                                    .hover(|s| s.bg(p.hover).text_color(p.text))
+                                    .on_click(|_, _, cx| {
+                                        clear();
+                                        cx.refresh_windows();
+                                    })
+                                    .child("✕"),
+                            ),
                     ),
             )
             .into_any_element(),

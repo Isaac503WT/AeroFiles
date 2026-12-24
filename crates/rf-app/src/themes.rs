@@ -211,6 +211,30 @@ pub fn dir() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("themes"))
 }
 
+/// Import a user `.toml` theme file into `<settings folder>\themes\<stem>\theme.toml`.
+pub fn import_theme_toml(src: &Path) -> Result<String, String> {
+    if !src.is_file() {
+        return Err("El archivo no existe.".to_string());
+    }
+    let content = std::fs::read_to_string(src).map_err(|e| e.to_string())?;
+    parse(&content).map_err(|_| "El archivo theme.toml no tiene formato válido.".to_string())?;
+    let stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("theme"))
+        .or_else(|| src.parent().and_then(|p| p.file_name()).and_then(|s| s.to_str()))
+        .unwrap_or("Tema Importado")
+        .to_string();
+    let Some(root) = dir() else {
+        return Err("No se encontró la carpeta de temas.".to_string());
+    };
+    let target_dir = root.join(&stem);
+    std::fs::create_dir_all(&target_dir).map_err(|e| e.to_string())?;
+    std::fs::write(target_dir.join("theme.toml"), content).map_err(|e| e.to_string())?;
+    Ok(stem)
+}
+
 /// The theme folders there, by name (with the built-in Aero themes always listed first).
 pub fn list() -> Vec<String> {
     let mut v: Vec<String> = BUILTIN_AERO_THEMES.iter().map(|t| t.name.to_string()).collect();

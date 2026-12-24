@@ -167,6 +167,7 @@ gpui_kit::actions!(
         RunAeroRules,
         BackupProfileToCloud,
         RestoreProfileFromCloud,
+        CompareDualPanes,
     ]
 );
 

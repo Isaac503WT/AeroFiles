@@ -9040,10 +9040,40 @@ impl Workspace {
                                 .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
                                     cx.stop_propagation();
                                     let ws_u = ws_weak.clone();
+                                    let ws_r = ws_weak.clone();
                                     let ws_d = ws_weak.clone();
                                     let id_u = sp_id_menu.clone();
+                                    let id_r = sp_id_menu.clone();
+                                    let id_t = sp_id_menu.clone();
                                     let id_d = sp_id_menu.clone();
+                                    let name_r = sp_name_menu.clone();
                                     let title = format!("Espacio \"{}\"", sp_name_menu);
+                                    let cur_sp_theme = crate::spaces::theme_of(&sp_id_menu).unwrap_or_default();
+                                    let mut theme_items: Vec<crate::fluent_menu::Item> = std::iter::once(String::new())
+                                        .chain(crate::themes::builtin_swatches().into_iter().map(|(n, _, _)| n.to_string()))
+                                        .map(|tname| {
+                                            let label = if tname.is_empty() {
+                                                "Ninguno (tema global)".to_string()
+                                            } else if tname == cur_sp_theme {
+                                                format!("{tname} ✓")
+                                            } else {
+                                                tname.clone()
+                                            };
+                                            let id_pick = id_t.clone();
+                                            crate::fluent_menu::Item::action(
+                                                label,
+                                                crate::fluent_menu::MenuIcon::Lucide(L::Palette),
+                                                move |_, cx| {
+                                                    let opt = (!tname.is_empty()).then(|| tname.clone());
+                                                    crate::spaces::set_theme(&id_pick, opt.clone());
+                                                    if let Some(th) = opt {
+                                                        crate::theme_bundle::select(th, cx);
+                                                    }
+                                                },
+                                            )
+                                        })
+                                        .collect();
+                                    let _ = &mut theme_items;
                                     crate::fluent_menu::show(
                                         crate::fluent_menu::Menu {
                                             quick: Vec::new(),
@@ -9058,6 +9088,38 @@ impl Workspace {
                                                             cx.notify();
                                                         });
                                                     },
+                                                ),
+                                                crate::fluent_menu::Item::action(
+                                                    "Renombrar espacio…".to_string(),
+                                                    crate::fluent_menu::MenuIcon::Lucide(L::Pencil),
+                                                    move |window, cx| {
+                                                        let id_rn = id_r.clone();
+                                                        let ws_rn = ws_r.clone();
+                                                        crate::prompt::show(
+                                                            "Renombrar AeroSpace",
+                                                            None,
+                                                            Some((name_r.clone(), "Nuevo nombre".to_string())),
+                                                            vec![
+                                                                crate::prompt::Button::cancel(),
+                                                                crate::prompt::Button::new("Guardar", crate::prompt::Kind::Primary, move |val, _, cx| {
+                                                                    let v = val.unwrap_or_default().trim().to_string();
+                                                                    if v.is_empty() {
+                                                                        return Err("Escribe un nombre válido.".to_string());
+                                                                    }
+                                                                    crate::spaces::rename(&id_rn, v);
+                                                                    let _ = ws_rn.update(cx, |_, cx| cx.notify());
+                                                                    Ok(())
+                                                                }),
+                                                            ],
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    },
+                                                ),
+                                                crate::fluent_menu::Item::sub(
+                                                    "Tema de Aero Focus…",
+                                                    crate::fluent_menu::MenuIcon::Lucide(L::Palette),
+                                                    theme_items,
                                                 ),
                                                 crate::fluent_menu::Item::action(
                                                     format!("Eliminar {title}"),
@@ -12534,6 +12596,28 @@ impl Render for Workspace {
                     Err(e) => log::warn!("aero profile restore failed: {e}"),
                 });
                 crate::prompt::notice("Aero Profile", format!("Restaurando perfil desde {}…", first.name), window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &CompareDualPanes, window, cx| {
+                let tab = &this.tabs[this.active];
+                let Some(right_view) = tab.right.as_ref() else {
+                    crate::prompt::notice(
+                        "Aero Compare",
+                        "Activa el panel doble (Ctrl+Shift+D) para comparar dos carpetas.".to_string(),
+                        window,
+                        cx,
+                    );
+                    return;
+                };
+                let Some(left_dir) = tab.left.read(cx).location().path().map(Path::to_path_buf) else {
+                    crate::prompt::notice("Aero Compare", "El panel izquierdo debe ser una carpeta local.".to_string(), window, cx);
+                    return;
+                };
+                let Some(right_dir) = right_view.read(cx).location().path().map(Path::to_path_buf) else {
+                    crate::prompt::notice("Aero Compare", "El panel derecho debe ser una carpeta local.".to_string(), window, cx);
+                    return;
+                };
+                let diff = crate::compare::compare_dirs(&left_dir, &right_dir);
+                crate::prompt::notice("Aero Compare", diff.summary(), window, cx);
             }))
             .on_action(cx.listener(|this, _: &GoRecycleBin, window, cx| this.navigate(Location::RecycleBin, window, cx)))
             .on_action(cx.listener(|this, _: &SwitchPane, window, cx| {

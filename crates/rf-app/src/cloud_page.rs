@@ -337,6 +337,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
             let r_backup = first_remote.name.clone();
             let r_restore = first_remote.name.clone();
             let r_label = first_remote.name.clone();
+            let last_bk = crate::profile_sync::last_backup_label();
             v.push(
                 h_flex()
                     .w_full()
@@ -360,7 +361,10 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                                     .text_xs()
                                     .text_color(p.text_secondary)
                                     .child(format!("Respalda settings.toml, AeroSpaces, AeroRules y etiquetas en {r_label}:AeroFiles-Profile")),
-                            ),
+                            )
+                            .when_some(last_bk, |d, lbl| {
+                                d.child(div().text_xs().text_color(p.text_tertiary).child(lbl))
+                            }),
                     )
                     .child(button("aero-profile-backup", p, "Respaldar", move |_, _| {
                         let r = r_backup.clone();
