@@ -3136,7 +3136,7 @@ fn aero_theme_gallery_card(p: &Palette, current: &str) -> AnyElement {
                 .when(native_active, |d| d.font_weight(FontWeight::SEMIBOLD))
                 .child(if native_active { "Nativo ✓" } else { "Nativo" }),
         );
-    let tiles = swatches.into_iter().map(|(name, bg_hex, accent_hex)| {
+    let tiles = swatches.iter().copied().map(|(name, bg_hex, accent_hex)| {
         let active = current == name;
         let bg: Hsla = gpui_kit::rgb(bg_hex).into();
         let accent: Hsla = gpui_kit::rgb(accent_hex).into();
@@ -5062,8 +5062,9 @@ pub fn group_ix(g: &str) -> usize {
 
 fn aero_rules_card(p: &Palette) -> AnyElement {
     let store = crate::rules::load();
+    let watch_on = store.watch_enabled;
     let mut rows = v_flex().w_full().gap_1p5();
-    for (idx, rule) in store.rules.into_iter().enumerate() {
+    for (idx, rule) in store.rules.iter().enumerate() {
         let exts = rule
             .extensions
             .iter()
@@ -5092,12 +5093,12 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                         .flex_1()
                         .min_w_0()
                         .gap(px(1.0))
-                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(rule.name))
+                        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(rule.name.clone()))
                         .child(div().text_xs().text_color(p.text_tertiary).truncate().child(desc)),
                 )
                 .child(switch(sw_id, p, enabled, move |_, cx| {
                     crate::rules::toggle_rule(idx);
-                    cx.refresh_windows();
+                    crate::refresh_active_window(cx);
                 }))
                 .child(
                     div()
@@ -5109,9 +5110,9 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                         .text_xs()
                         .text_color(p.text_tertiary)
                         .hover(|s| s.text_color(p.danger).bg(p.hover))
-                        .on_click(move |_, _, cx| {
+                        .on_click(move |_, window, _| {
                             crate::rules::remove_rule(idx);
-                            cx.refresh_windows();
+                            window.refresh();
                         })
                         .child("✕"),
                 ),
@@ -5133,13 +5134,13 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
             .border_1()
             .border_color(p.border)
             .hover(|s| s.border_color(p.accent).text_color(p.text))
-            .on_click(move |_, _, cx| {
+            .on_click(move |_, window, _| {
                 if let Some(rule) = crate::rules::preset_rule(kind) {
                     let added = crate::rules::add_rule(rule);
                     if !added {
                         crate::rules::set_last_preview(format!("La regla '{label}' ya existe."));
                     }
-                    cx.refresh_windows();
+                    window.refresh();
                 }
             })
             .child(format!("+ {label}"))
@@ -5179,7 +5180,7 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                                     format!("Vista previa: se moverían {} archivo(s) en Descargas.", r.matched)
                                 };
                                 crate::rules::set_last_preview(msg);
-                                cx.refresh_windows();
+                                crate::refresh_active_window(cx);
                             }))
                         })
                         .when_some(dl, |d, dir| {
@@ -5194,7 +5195,7 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                                     ));
                                     log::info!("aero rules downloads: matched={} moved={} skipped={}", r.matched, r.moved, r.skipped);
                                 });
-                                cx.refresh_windows();
+                                crate::refresh_active_window(cx);
                             }))
                         }),
                 ),
@@ -5203,6 +5204,47 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
             d.child(div().text_xs().text_color(p.accent).child(msg))
         })
         .child(rows)
+        .child(
+            h_flex()
+                .w_full()
+                .px_3()
+                .py_2()
+                .items_center()
+                .justify_between()
+                .rounded(px(8.0))
+                .bg(p.tile_bg)
+                .border_1()
+                .border_color(p.divider)
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.0))
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(p.text)
+                                .child("Vigilancia en tiempo real (Aero Rules Daemon)"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(p.text_tertiary)
+                                .child(if watch_on {
+                                    "Activo: vigila Descargas en segundo plano (ignora .crdownload, .part, .tmp)."
+                                } else {
+                                    "Inactivo: organiza automáticamente archivos nuevos al terminar su descarga."
+                                }),
+                        ),
+                )
+                .child(switch("aero-rules-daemon-sw", p, watch_on, move |_, cx| {
+                    let next = !crate::rules::load().watch_enabled;
+                    crate::rules::set_watch_enabled(next);
+                    crate::rules_daemon::sync_from_config();
+                    crate::refresh_active_window(cx);
+                })),
+        )
         .child(
             h_flex()
                 .w_full()
@@ -7546,41 +7588,55 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
     let version = format!("{} {ver}", t!("Sürüm:"));
     let pp = *p;
     let s = cx.global::<Settings>().clone();
-    // Upstream auto-updates only apply when experimental options are explicitly enabled, so AeroFiles never overwrites itself.
+    // Upstream Velopack auto-download switch stays gated under experimental settings.
     let own_updates: Vec<AnyElement> = if rf_win::package::is_packaged() || !s.show_experimental_settings {
         Vec::new()
     } else {
-        vec![
-        card(
+        vec![card(
             p,
             L::Download,
             t!("Güncellemeleri kendiliğinden indir"),
             Some(t!("Arka planda denetlenir ve indirilir; bir sonraki açılışta uygulanır.")),
             sw("auto-upd", p, s.auto_update, |s, v| s.auto_update = v),
-        ),
-        card(
-            p,
-            L::Sparkles,
-            t!("Güncelleme kanalı"),
-            Some(if crate::installer::is_beta(env!("CARGO_PKG_VERSION")) && s.beta_updates == crate::settings::UpdateChannel::Stable {
-                t!("Bu kopya bir test sürümüdür: kanal Kararlı olsa da kendi kanalının sonraki sürümlerini alır, kararlı sürüm çıkınca ona geçer.")
-            } else {
-                t!("Kararlı yalnızca yayınlanan sürümleri alır. Canary yayın öncesi betaları da alır. Nightly ana daldan günlük yapıları da alır, bozulabilir.")
-            }),
-            dropdown(
-                "update-channel",
+        )]
+    };
+    let mode_label = if rf_win::portable::data_dir().is_some() {
+        "Portable (.aerofiles-portable)"
+    } else {
+        "Instalación nativa (Setup)"
+    };
+    let channel_desc = format!(
+        "Modo: {mode_label}. Estable solo recibe versiones finales; Beta incluye pre-releases beta; Nightly incluye compilaciones diarias."
+    );
+    let channel_card = card(
+        p,
+        L::Sparkles,
+        "Canal de actualizaciones",
+        Some(&channel_desc),
+        h_flex()
+            .gap_2()
+            .items_center()
+            .child(dropdown(
+                "aero-update-channel",
                 p,
                 s.beta_updates,
                 vec![
-                    (crate::settings::UpdateChannel::Stable, t!("Kararlı (Stable)").into()),
-                    (crate::settings::UpdateChannel::Canary, "Canary".into()),
+                    (crate::settings::UpdateChannel::Stable, "Estable".into()),
+                    (crate::settings::UpdateChannel::Canary, "Beta".into()),
                     (crate::settings::UpdateChannel::Nightly, "Nightly".into()),
                 ],
-                |s, v| s.beta_updates = v,
-            ),
-        ),
-        ]
-    };
+                |s, v| {
+                    s.beta_updates = v;
+                    crate::installer::set_update_channel(v);
+                    crate::installer::clear_pending_update();
+                },
+            ))
+            .child(button("aero-upd-check-now", p, "Buscar ahora", |window, cx| {
+                check_updates_now(cx);
+                window.refresh();
+            }))
+            .into_any_element(),
+    );
     let mut v = vec![
         about_wordmark(p),
         card(
@@ -7599,6 +7655,7 @@ fn about(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         ),
     ];
     v.push(update_card(p, &s));
+    v.push(channel_card);
     v.extend([
         section(p, t!("Yardım ve destek")),
         // in AeroFiles itself: opens the active settings/log directory

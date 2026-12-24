@@ -47,6 +47,8 @@ gpui_kit::actions!(
         FocusSearch,
         ToggleHidden,
         OpenTerminal,
+        ToggleTerminal,
+        OpenDeepSearch,
         /// The selected files in the chosen text editor (Settings › Developer tools; Notepad when none), F4 as in Total Commander.
         EditFiles,
         Properties,
@@ -469,6 +471,9 @@ fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-shift-f", ToggleFilter, None),
         KeyBinding::new("ctrl-h", ToggleHidden, None),
         KeyBinding::new("ctrl-shift-`", OpenTerminal, None),
+        KeyBinding::new("ctrl-`", ToggleTerminal, None),
+        KeyBinding::new("ctrl-alt-t", ToggleTerminal, None),
+        KeyBinding::new("ctrl-alt-f", OpenDeepSearch, None),
     ]);
     bind_layout_shifted(cx);
 }

@@ -43,6 +43,8 @@ impl Viewer for InfoCard {
             300.0
         } else if f.exists && !f.is_dir && (is_pe_ext(&f.path) || has_ext(&f.path, &["cer", "crt", "der", "pem"])) {
             260.0
+        } else if f.exists && !f.is_dir && rf_convert::is_audio_meta_ext(&f.path) {
+            300.0
         } else {
             210.0
         };
@@ -79,6 +81,8 @@ pub struct InfoView {
     app_icon: Option<Arc<RenderImage>>,
     /// Linux / Android / embedded programs and libraries.
     elf: Option<rf_win::elf::ElfInfo>,
+    /// Audio file metadata (ID3 / FLAC / Vorbis / MP4 tags + properties via `rf-convert`).
+    audio: Option<rf_convert::AudioMeta>,
     cancel: Arc<AtomicBool>,
 }
 
@@ -120,7 +124,7 @@ impl InfoView {
             let kind = if m.is_dir() { EntryKind::Dir } else { EntryKind::File };
             Entry::new(&name, kind, m.len(), ms(m.modified()), ms(m.created()), 0)
         });
-        let mut v = Self { path, exists, entry, images, folder: None, drive: None, pe: None, cert: None, app: None, app_icon: None, elf: None, cancel: Default::default() };
+        let mut v = Self { path, exists, entry, images, folder: None, drive: None, pe: None, cert: None, app: None, app_icon: None, elf: None, audio: None, cancel: Default::default() };
         if is_dir && is_drive_root(&v.path) {
             let root = v.path.clone();
             let task = cx.background_spawn(async move { rf_win::volume::volume_info(&root).ok() });
@@ -183,6 +187,18 @@ impl InfoView {
                 if let Some(i) = task.await {
                     let _ = this.update(cx, |v, cx| {
                         v.pe = Some(i);
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
+        } else if exists && !is_dir && rf_convert::is_audio_meta_ext(&v.path) {
+            let file = v.path.clone();
+            let task = cx.background_spawn(async move { rf_convert::read_audio_meta(&file) });
+            cx.spawn(async move |this, cx| {
+                if let Some(meta) = task.await {
+                    let _ = this.update(cx, |v, cx| {
+                        v.audio = Some(meta);
                         cx.notify();
                     });
                 }
@@ -347,6 +363,34 @@ impl Render for InfoView {
                     s.push_str(&format!(" +{more}"));
                 }
                 lines.push(line(&p, t!("Gerekli kitaplıklar"), s));
+            }
+        }
+        if let Some(a) = &self.audio {
+            if let Some(t) = &a.title {
+                lines.push(line(&p, "Título", t.clone()));
+            }
+            if let Some(ar) = &a.artist {
+                lines.push(line(&p, "Artista", ar.clone()));
+            }
+            if let Some(al) = &a.album {
+                lines.push(line(&p, "Álbum", al.clone()));
+            }
+            if let Some(d) = a.duration {
+                let secs = d.as_secs();
+                lines.push(line(&p, "Duración", format!("{}:{:02}", secs / 60, secs % 60)));
+            }
+            let mut tech = Vec::new();
+            if let Some(br) = a.bitrate_kbps {
+                tech.push(format!("{br} kbps"));
+            }
+            if let Some(sr) = a.sample_rate_hz {
+                tech.push(format!("{sr} Hz"));
+            }
+            if let Some(ch) = a.channels {
+                tech.push(format!("{ch} ch"));
+            }
+            if !tech.is_empty() {
+                lines.push(line(&p, "Audio", tech.join(" · ")));
             }
         }
         if let Some(e) = &self.entry {

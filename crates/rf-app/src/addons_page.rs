@@ -156,7 +156,7 @@ fn load_stats(list: &[AddonInfo], cx: &mut App) {
         let shown = kept.clone();
         cx.update(|cx| {
             state(cx).stats = shown;
-            cx.refresh_windows();
+            crate::refresh_active_window(cx);
         });
         if enough {
             return;
@@ -179,7 +179,7 @@ fn load_stats(list: &[AddonInfo], cx: &mut App) {
             .await;
         cx.update(|cx| {
             state(cx).stats = got;
-            cx.refresh_windows();
+            crate::refresh_active_window(cx);
         });
     })
     .detach();
@@ -339,7 +339,7 @@ fn load(cx: &mut App) {
             let st = cx.global_mut::<State>();
             st.loading = false;
             st.manifest = Some(got);
-            cx.refresh_windows();
+            crate::refresh_active_window(cx);
         });
     })
     .detach();
@@ -356,7 +356,7 @@ fn refresh_list(cx: &mut App) {
     st.refreshing = true;
     st.refresh_error = None;
     st.up_to_date.clear();
-    cx.refresh_windows();
+    crate::refresh_active_window(cx);
     cx.spawn(async move |cx| {
         let got = cx.background_spawn(async { addons::fetch_manifest().map(|m| (updates_in(&m), m)) }).await;
         cx.update(|cx| {
@@ -377,7 +377,7 @@ fn refresh_list(cx: &mut App) {
                 }
                 Err(e) => st.refresh_error = Some(e),
             }
-            cx.refresh_windows();
+            crate::refresh_active_window(cx);
         });
     })
     .detach();
@@ -668,11 +668,18 @@ fn install(info: AddonInfo, cx: &mut App) {
     // the page shows the progress: it is drawn again now and then while the install runs
     cx.spawn({
         let id = id.clone();
+        let done_watch = done.clone();
         async move |cx| {
+            let mut last_done = u64::MAX;
             loop {
                 cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let cur_done = done_watch.load(Ordering::Relaxed);
+                let changed = cur_done != last_done;
+                last_done = cur_done;
                 let going = cx.update(|cx| {
-                    cx.refresh_windows();
+                    if changed {
+                        crate::refresh_active_window(cx);
+                    }
                     cx.try_global::<State>().is_some_and(|s| s.busy.contains_key(&id))
                 });
                 if !going {
@@ -704,7 +711,7 @@ fn install(info: AddonInfo, cx: &mut App) {
             if let Err(e) = got {
                 st.errors.insert(id, e);
             }
-            cx.refresh_windows();
+            crate::refresh_active_window(cx);
         });
     })
     .detach();

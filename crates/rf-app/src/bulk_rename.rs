@@ -16,7 +16,7 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use rf_core::rename::{self, CaseKind, Mode, RenameError, RenameItem, RenameSpec};
+use rf_core::rename::{self, CaseKind, CleanOptions, Mode, RenameError, RenameItem, RenameSpec, SpaceReplace};
 
 use crate::theme::{self, Palette};
 
@@ -30,6 +30,7 @@ enum Tab {
     Pattern,
     Case,
     Affix,
+    Clean,
 }
 
 pub struct BulkRename {
@@ -49,6 +50,8 @@ pub struct BulkRename {
     regex: bool,
     include_ext: bool,
     case_kind: CaseKind,
+    clean: CleanOptions,
+    excluded: HashSet<usize>,
     results: Vec<Result<String, RenameError>>,
     meta_ready: bool,
     applying: bool,
@@ -155,6 +158,8 @@ impl BulkRename {
             regex: false,
             include_ext: false,
             case_kind: CaseKind::Lower,
+            clean: CleanOptions::default(),
+            excluded: HashSet::new(),
             results: Vec::new(),
             meta_ready: false,
             applying: false,
@@ -179,13 +184,20 @@ impl BulkRename {
             Tab::Pattern => Mode::Pattern { pattern: text(&self.pattern), start: num(&self.start), step: num(&self.step) },
             Tab::Case => Mode::Case(self.case_kind),
             Tab::Affix => Mode::PrefixSuffix { prefix: text(&self.prefix), suffix: text(&self.suffix) },
+            Tab::Clean => Mode::Clean(self.clean),
         };
         RenameSpec { mode, include_ext: self.include_ext, existing: self.siblings.clone() }
     }
 
     fn recompute(&mut self, cx: &mut Context<Self>) {
         let spec = self.spec(cx);
-        self.results = rename::compute(&self.items, &spec);
+        let mut results = rename::compute(&self.items, &spec);
+        for &idx in &self.excluded {
+            if let (Some(slot), Some(name)) = (results.get_mut(idx), self.names.get(idx)) {
+                *slot = Ok(name.clone());
+            }
+        }
+        self.results = results;
         cx.notify();
     }
 
@@ -358,8 +370,8 @@ impl Render for BulkRename {
             .child(
                 v_flex()
                     .flex_1()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("Toplu yeniden adlandır")))
-                    .child(div().text_xs().text_color(p.text_secondary).child(crate::i18n::items(self.names.len()))),
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Aero Rename"))
+                    .child(div().text_xs().text_color(p.text_secondary).child(crate::i18n::items(self.names.len().saturating_sub(self.excluded.len())))),
             )
             .child(
                 div()
@@ -376,7 +388,13 @@ impl Render for BulkRename {
             );
 
         // Mode segmented control
-        let tabs = [(Tab::Find, t!("Bul ve değiştir")), (Tab::Pattern, t!("Desen")), (Tab::Case, t!("Büyük/küçük harf")), (Tab::Affix, t!("Önek/sonek"))];
+        let tabs = [
+            (Tab::Find, t!("Bul ve değiştir")),
+            (Tab::Pattern, t!("Desen")),
+            (Tab::Case, t!("Büyük/küçük harf")),
+            (Tab::Affix, t!("Önek/sonek")),
+            (Tab::Clean, "Limpiar"),
+        ];
         let mut seg = h_flex().p_0p5().gap_0p5().rounded(theme::RADIUS).bg(p.hover);
         for (i, (t, label)) in tabs.into_iter().enumerate() {
             seg = seg.child(chip(("br-tab", i), label, self.tab == t, &p).on_click(cx.listener(move |this, _, _, cx| {
@@ -466,6 +484,44 @@ impl Render for BulkRename {
                 .child(field(t!("Önek"), &self.prefix, &p))
                 .child(field(t!("Sonek (uzantıdan önce)"), &self.suffix, &p))
                 .into_any_element(),
+            Tab::Clean => {
+                let mut sp_row = h_flex().p_0p5().gap_0p5().rounded(theme::RADIUS).bg(p.hover).w_auto();
+                for (i, (sp, label)) in [
+                    (SpaceReplace::Keep, "Mantener espacios"),
+                    (SpaceReplace::Underscore, "Espacios → _"),
+                    (SpaceReplace::Dash, "Espacios → -"),
+                    (SpaceReplace::Remove, "Quitar espacios"),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    sp_row = sp_row.child(chip(("br-sp", i), label, self.clean.spaces == sp, &p).on_click(cx.listener(move |this, _, _, cx| {
+                        this.clean.spaces = sp;
+                        this.recompute(cx);
+                    })));
+                }
+                v_flex()
+                    .gap_2()
+                    .child(h_flex().child(sp_row))
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .flex_wrap()
+                            .child(checkbox("br-acc", "Quitar acentos / ñ", self.clean.strip_accents, &p).on_click(cx.listener(|this, _, _, cx| {
+                                this.clean.strip_accents = !this.clean.strip_accents;
+                                this.recompute(cx);
+                            })))
+                            .child(checkbox("br-sym", "Quitar símbolos (% # & !)", self.clean.strip_special, &p).on_click(cx.listener(|this, _, _, cx| {
+                                this.clean.strip_special = !this.clean.strip_special;
+                                this.recompute(cx);
+                            })))
+                            .child(checkbox("br-col", "Colapsar separadores", self.clean.collapse_separators, &p).on_click(cx.listener(|this, _, _, cx| {
+                                this.clean.collapse_separators = !this.clean.collapse_separators;
+                                this.recompute(cx);
+                            }))),
+                    )
+                    .into_any_element()
+            }
         };
 
         let options = h_flex().items_center().child(
@@ -494,16 +550,17 @@ impl Render for BulkRename {
         let list = uniform_list(
             "br-rows",
             n,
-            cx.processor(move |this, range: std::ops::Range<usize>, window, _cx| {
+            cx.processor(move |this, range: std::ops::Range<usize>, window, cx| {
                 let p = Palette::for_window(window);
                 range
                     .map(|i| {
                         let old = this.names[i].clone();
+                        let included = !this.excluded.contains(&i);
                         let (new_text, err, changed) = match &this.results[i] {
-                            Ok(nn) => (nn.clone(), None, *nn != old),
+                            Ok(nn) => (nn.clone(), None, included && *nn != old),
                             Err(e) => (String::new(), Some(crate::i18n::td(&e.to_string())), false),
                         };
-                        let bad = err.is_some();
+                        let bad = included && err.is_some();
                         h_flex()
                             .id(("br-row", i))
                             .w_full()
@@ -513,7 +570,28 @@ impl Render for BulkRename {
                             .items_center()
                             .rounded(theme::RADIUS_SM)
                             .text_sm()
+                            .when(!included, |d| d.opacity(0.45))
                             .when(bad, |d| d.bg(p.danger.opacity(0.10)))
+                            .child(
+                                div()
+                                    .id(("br-inc", i))
+                                    .size(px(15.))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .rounded(px(4.))
+                                    .border_1()
+                                    .border_color(if included { p.accent } else { p.text_tertiary })
+                                    .when(included, |d| d.bg(p.accent))
+                                    .cursor_pointer()
+                                    .when(included, |d| d.child(Icon::new(L::Check).size(px(11.)).text_color(p.accent_text)))
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        if !this.excluded.remove(&i) {
+                                            this.excluded.insert(i);
+                                        }
+                                        this.recompute(cx);
+                                    })),
+                            )
                             .child(
                                 div()
                                     .flex_1()

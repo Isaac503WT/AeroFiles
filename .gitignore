@@ -14,3 +14,4 @@
 # Graphify local knowledge graph
 graphify-out/
 
+/.agents/

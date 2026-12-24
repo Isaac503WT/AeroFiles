@@ -11,6 +11,7 @@ pub mod font;
 pub mod hex;
 pub mod image;
 pub mod info;
+pub mod json_table;
 pub mod markdown;
 pub mod pdf;
 pub mod rd_video;
@@ -32,6 +33,7 @@ pub fn all() -> Vec<Box<dyn Viewer>> {
         Box::new(archive::ArchiveViewer::default()),
         Box::new(markdown::MarkdownViewer::default()),
         Box::new(csv::CsvViewer::default()),
+        Box::new(json_table::JsonTableViewer::default()),
         Box::new(email::EmailViewer::default()),
         Box::new(font::FontViewer::default()),
         Box::new(hex::HexViewer::default()),

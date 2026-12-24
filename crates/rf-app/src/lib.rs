@@ -90,6 +90,10 @@ mod spaces;
 mod welcome;
 mod drop_tray;
 mod rules;
+mod rules_daemon;
+mod aero_panels;
+mod deep_search_view;
+mod terminal_pane;
 mod profile_sync;
 mod compare;
 mod project_bar;
@@ -1138,7 +1142,50 @@ pub(crate) fn start_mark(step: &str) {
     }
 }
 
+/// Refreshes only the currently active window (falling back to all windows only if none is active),
+/// avoiding global repaints across background windows for page-local state updates.
+pub(crate) fn refresh_active_window(cx: &mut gpui_kit::App) {
+    if let Some(handle) = cx.active_window() {
+        let _ = handle.update(cx, |_, window, _| window.refresh());
+    } else {
+        cx.refresh_windows();
+    }
+}
+
 pub fn main() {
+    // `--version`: fast headless version query (used by scripts/CI).
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("AeroFiles {}", installer::AEROFILES_VERSION);
+        return;
+    }
+    // `--smoke-check [report-path]`: validates embedded themes, icons, and metadata without GPU/UI.
+    if std::env::args().nth(1).as_deref() == Some("--smoke-check") {
+        let report_path = std::env::args().nth(2);
+        let result = themes::validate_builtins().map(|count| {
+            format!(
+                "{{\"ok\":true,\"version\":\"{}\",\"builtin_themes\":{}}}",
+                installer::AEROFILES_VERSION,
+                count
+            )
+        });
+        match result {
+            Ok(json) => {
+                if let Some(path) = report_path {
+                    let _ = std::fs::write(path, &json);
+                }
+                println!("{json}");
+                std::process::exit(0);
+            }
+            Err(err) => {
+                let json = format!("{{\"ok\":false,\"error\":{:?}}}", err);
+                if let Some(path) = report_path {
+                    let _ = std::fs::write(path, &json);
+                }
+                eprintln!("{json}");
+                std::process::exit(1);
+            }
+        }
+    }
     // `--directlook ...`: DirectLook, the preview, which runs in this program since it stopped being a copy of it of its own (63 MB
     // of the Setup). Before everything else: it is a program of its own with its own start-up (look::app::main).
     if std::env::args().nth(1).as_deref() == Some(look::app::DISPATCH_ARG) {
@@ -1816,6 +1863,7 @@ pub fn main() {
         }
         // updates from GitHub Releases (installed copies only)
         installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
+    rules_daemon::sync_from_config();
         installer::spawn_checks(cx, |cx| cx.refresh_windows());
         // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
         if !bar_preview {

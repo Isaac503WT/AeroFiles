@@ -23,6 +23,7 @@ struct Table {
     widths: Vec<usize>,
     /// Rows in the file beyond those shown.
     more: usize,
+    sep: char,
 }
 
 /// The separator that splits the first lines most consistently.
@@ -113,7 +114,7 @@ fn load(path: &std::path::Path) -> std::io::Result<Table> {
             widths[i] = widths[i].max(f.chars().count().min(40));
         }
     }
-    Ok(Table { rows, widths, more })
+    Ok(Table { rows, widths, more, sep })
 }
 
 impl Viewer for CsvViewer {
@@ -191,16 +192,47 @@ impl Viewer for CsvViewer {
             l.style().restrict_scroll_to_axis = Some(true);
             l
         });
+        let sep_name = match t.sep {
+            '\t' => "TAB",
+            ';' => ";",
+            '|' => "|",
+            _ => ",",
+        };
+        let summary = format!(
+            "{} filas × {} columnas · separador '{sep_name}'",
+            t.rows.len().saturating_sub(1) + t.more,
+            t.widths.len()
+        );
         // the header stays on top; the whole table scrolls sideways, the rows up and down
         div()
-            .id("dl-csv")
+            .flex()
+            .flex_col()
             .size_full()
-            .overflow_scroll()
             .bg(p.content_bg)
             .text_color(p.text)
-            .text_sm()
-            .font_family("Cascadia Mono")
-            .child(div().flex().flex_col().w(px(total)).h_full().children(header).child(list))
+            .child(
+                div()
+                    .h(px(28.))
+                    .px_3()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .bg(p.bar_bg)
+                    .border_b_1()
+                    .border_color(p.divider)
+                    .text_xs()
+                    .text_color(p.text_secondary)
+                    .child(summary),
+            )
+            .child(
+                div()
+                    .id("dl-csv")
+                    .flex_1()
+                    .overflow_scroll()
+                    .text_sm()
+                    .font_family("Cascadia Mono")
+                    .child(div().flex().flex_col().w(px(total)).h_full().children(header).child(list)),
+            )
             .into_any_element()
     }
     fn cleanup(&mut self) {

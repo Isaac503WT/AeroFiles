@@ -38,6 +38,33 @@ pub enum CaseKind {
     Title,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceReplace {
+    Keep,
+    Underscore,
+    Dash,
+    Remove,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CleanOptions {
+    pub strip_accents: bool,
+    pub spaces: SpaceReplace,
+    pub strip_special: bool,
+    pub collapse_separators: bool,
+}
+
+impl Default for CleanOptions {
+    fn default() -> Self {
+        Self {
+            strip_accents: true,
+            spaces: SpaceReplace::Underscore,
+            strip_special: true,
+            collapse_separators: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Mode {
     FindReplace { find: String, replace: String, case_insensitive: bool, regex: bool },
@@ -45,6 +72,7 @@ pub enum Mode {
     Pattern { pattern: String, start: i64, step: i64 },
     Case(CaseKind),
     PrefixSuffix { prefix: String, suffix: String },
+    Clean(CleanOptions),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -293,8 +321,63 @@ fn transform(item: &RenameItem, idx: usize, spec: &RenameSpec, re: Option<&Resul
             format!("{words}{ext_part}")
         }
         Mode::PrefixSuffix { prefix, suffix } => format!("{prefix}{target}{suffix}"),
+        Mode::Clean(opts) => clean_text(target, *opts),
     };
     Ok(format!("{body}{tail}"))
+}
+
+/// Cleans a filename segment according to [`CleanOptions`] (diacritics, spaces, noisy punctuation, duplicate separators).
+pub fn clean_text(input: &str, opts: CleanOptions) -> String {
+    let mut out = String::with_capacity(input.len());
+    for c in input.chars() {
+        let ch = if opts.strip_accents { fold_accent(c) } else { c };
+        if opts.strip_special && matches!(ch, '%' | '#' | '&' | '@' | '!' | '$' | '^' | '~' | ';' | ',') {
+            continue;
+        }
+        match ch {
+            ' ' => match opts.spaces {
+                SpaceReplace::Keep => out.push(' '),
+                SpaceReplace::Underscore => out.push('_'),
+                SpaceReplace::Dash => out.push('-'),
+                SpaceReplace::Remove => {}
+            },
+            _ => out.push(ch),
+        }
+    }
+    if opts.collapse_separators {
+        let mut collapsed = String::with_capacity(out.len());
+        let mut prev_sep = false;
+        for c in out.chars() {
+            let is_sep = matches!(c, ' ' | '_' | '-');
+            if is_sep && prev_sep {
+                continue;
+            }
+            prev_sep = is_sep;
+            collapsed.push(c);
+        }
+        out = collapsed;
+    }
+    out.trim_matches([' ', '_', '-']).to_string()
+}
+
+fn fold_accent(c: char) -> char {
+    match c {
+        'á' | 'à' | 'ä' | 'â' | 'ã' | 'å' => 'a',
+        'Á' | 'À' | 'Ä' | 'Â' | 'Ã' | 'Å' => 'A',
+        'é' | 'è' | 'ë' | 'ê' => 'e',
+        'É' | 'È' | 'Ë' | 'Ê' => 'E',
+        'í' | 'ì' | 'ï' | 'î' => 'i',
+        'Í' | 'Ì' | 'Ï' | 'Î' => 'I',
+        'ó' | 'ò' | 'ö' | 'ô' | 'õ' => 'o',
+        'Ó' | 'Ò' | 'Ö' | 'Ô' | 'Õ' => 'O',
+        'ú' | 'ù' | 'ü' | 'û' => 'u',
+        'Ú' | 'Ù' | 'Ü' | 'Û' => 'U',
+        'ñ' => 'n',
+        'Ñ' => 'N',
+        'ç' => 'c',
+        'Ç' => 'C',
+        _ => c,
+    }
 }
 
 /// Computes new names. The result has the same length/order as `items`; an unchanged name is `Ok(old)`.
@@ -701,5 +784,16 @@ mod tests {
         assert!(has_shortcut_ext("My.App.appref-ms"));
         assert!(!has_shortcut_ext(".lnk"));
         assert!(!has_shortcut_ext("report.pdf"));
+    }
+
+    #[test]
+    fn clean_mode_strips_accents_symbols_and_spaces() {
+        use super::{CleanOptions, SpaceReplace, clean_text};
+        let opts = CleanOptions::default();
+        assert_eq!(clean_text("Canción #1  --  Año%!", opts), "Cancion_1_Ano");
+        let dash = CleanOptions { spaces: SpaceReplace::Dash, ..opts };
+        assert_eq!(clean_text("Mi  Carpeta  2026", dash), "Mi-Carpeta-2026");
+        let r = compute(&items(&["Informe Final #1 (Año).pdf"]), &RenameSpec::new(Mode::Clean(opts)));
+        assert_eq!(ok(r), ["Informe_Final_1_(Ano).pdf"]);
     }
 }

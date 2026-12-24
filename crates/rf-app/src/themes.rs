@@ -65,35 +65,70 @@ pub fn is_builtin_aero(name: &str) -> bool {
     BUILTIN_AERO_THEMES.iter().any(|t| t.name == name)
 }
 
-/// Returns `(name, dark_bg_hex, accent_hex)` for every built-in Aero theme (for the visual swatch picker).
-pub fn builtin_swatches() -> Vec<(&'static str, u32, u32)> {
-    fn pick_hex(toml: &str, key: &str, fallback: u32) -> u32 {
-        let mut in_dark = false;
-        for line in toml.lines() {
-            let trimmed = line.trim();
-            if trimmed == "[dark]" {
-                in_dark = true;
-                continue;
-            }
-            if trimmed.starts_with('[') {
-                in_dark = false;
-                continue;
-            }
-            if in_dark && let Some(rest) = trimmed.strip_prefix(key) {
-                if let Some(val) = rest.trim().strip_prefix('=').map(str::trim) {
-                    let h = val.trim_matches('"').trim_start_matches('#');
-                    if h.len() >= 6 && let Ok(v) = u32::from_str_radix(&h[..6], 16) {
-                        return v;
+/// Validates all embedded Aero themes and SVG icons without writing to disk or starting GPU/UI.
+/// Returns the number of validated themes on success.
+pub fn validate_builtins() -> Result<usize, String> {
+    if BUILTIN_AERO_THEMES.is_empty() {
+        return Err("no built-in Aero themes registered".to_string());
+    }
+    for def in BUILTIN_AERO_THEMES {
+        let parsed = parse(def.toml).map_err(|e| format!("theme '{}' failed to parse: {e}", def.name))?;
+        if parsed.dark.len() != COLOR_KEYS.len() {
+            return Err(format!("theme '{}' dark palette has {} keys, expected {}", def.name, parsed.dark.len(), COLOR_KEYS.len()));
+        }
+        if parsed.light.len() != COLOR_KEYS.len() {
+            return Err(format!("theme '{}' light palette has {} keys, expected {}", def.name, parsed.light.len(), COLOR_KEYS.len()));
+        }
+    }
+    if BUILTIN_AERO_ICONS.len() < 19 {
+        return Err(format!("expected >= 19 built-in Aero icons, found {}", BUILTIN_AERO_ICONS.len()));
+    }
+    for &(stem, svg) in BUILTIN_AERO_ICONS {
+        if !svg.contains("<svg") {
+            return Err(format!("built-in icon '{stem}' is not valid SVG"));
+        }
+    }
+    for &(alias, target) in BUILTIN_AERO_ICON_ALIASES {
+        if !BUILTIN_AERO_ICONS.iter().any(|(s, _)| *s == target) {
+            return Err(format!("icon alias '{alias}' points to missing icon '{target}'"));
+        }
+    }
+    Ok(BUILTIN_AERO_THEMES.len())
+}
+
+/// Returns cached `(name, dark_bg_hex, accent_hex)` for every built-in Aero theme (for the visual swatch picker).
+pub fn builtin_swatches() -> &'static [(&'static str, u32, u32)] {
+    use std::sync::OnceLock;
+    static CACHE: OnceLock<Vec<(&'static str, u32, u32)>> = OnceLock::new();
+    CACHE.get_or_init(|| {
+        fn pick_hex(toml: &str, key: &str, fallback: u32) -> u32 {
+            let mut in_dark = false;
+            for line in toml.lines() {
+                let trimmed = line.trim();
+                if trimmed == "[dark]" {
+                    in_dark = true;
+                    continue;
+                }
+                if trimmed.starts_with('[') {
+                    in_dark = false;
+                    continue;
+                }
+                if in_dark && let Some(rest) = trimmed.strip_prefix(key) {
+                    if let Some(val) = rest.trim().strip_prefix('=').map(str::trim) {
+                        let h = val.trim_matches('"').trim_start_matches('#');
+                        if h.len() >= 6 && let Ok(v) = u32::from_str_radix(&h[..6], 16) {
+                            return v;
+                        }
                     }
                 }
             }
+            fallback
         }
-        fallback
-    }
-    BUILTIN_AERO_THEMES
-        .iter()
-        .map(|t| (t.name, pick_hex(t.toml, "window_bg", 0x0F172A), pick_hex(t.toml, "accent", 0x38BDF8)))
-        .collect()
+        BUILTIN_AERO_THEMES
+            .iter()
+            .map(|t| (t.name, pick_hex(t.toml, "window_bg", 0x0F172A), pick_hex(t.toml, "accent", 0x38BDF8)))
+            .collect()
+    })
 }
 
 const BUILTIN_AERO_ICONS: &[(&str, &str)] = &[

@@ -4,6 +4,7 @@
 //! and safe conflict-free moves (never overwrites existing files).
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock, RwLock};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
@@ -24,11 +25,19 @@ pub struct AeroRule {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RuleStore {
     pub rules: Vec<AeroRule>,
+    /// When enabled, `rules_daemon` watches `watch_folders` (or Downloads if empty) in real time.
+    #[serde(default)]
+    pub watch_enabled: bool,
+    /// Optional explicit folders watched by `rules_daemon`; empty defaults to the user's Downloads folder.
+    #[serde(default)]
+    pub watch_folders: Vec<PathBuf>,
 }
 
 impl Default for RuleStore {
     fn default() -> Self {
         Self {
+            watch_enabled: false,
+            watch_folders: Vec::new(),
             rules: vec![
                 AeroRule {
                     name: "Documentos".to_string(),
@@ -79,19 +88,47 @@ pub fn store_path() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("aerorules.json"))
 }
 
-pub fn load() -> RuleStore {
+static CACHE: OnceLock<RwLock<Option<(PathBuf, Arc<RuleStore>)>>> = OnceLock::new();
+
+fn cache() -> &'static RwLock<Option<(PathBuf, Arc<RuleStore>)>> {
+    CACHE.get_or_init(|| RwLock::new(None))
+}
+
+/// Drops the in-memory cache (used when `aerorules.json` changes externally on disk).
+pub fn invalidate_cache() {
+    if let Ok(mut guard) = cache().write() {
+        *guard = None;
+    }
+}
+
+/// Returns the cached `RuleStore` for the active `store_path()` (respecting `.aerofiles-portable`),
+/// reading from disk only on first access or after invalidation.
+pub fn load() -> Arc<RuleStore> {
     let Some(path) = store_path() else {
-        return RuleStore::default();
+        return Arc::new(RuleStore::default());
     };
-    if !path.is_file() {
+    if let Ok(guard) = cache().read() {
+        if let Some((cached_path, store)) = guard.as_ref()
+            && cached_path == &path
+        {
+            return Arc::clone(store);
+        }
+    }
+    let loaded = if !path.is_file() {
         let defaults = RuleStore::default();
         let _ = save_to(&path, &defaults);
-        return defaults;
+        defaults
+    } else {
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<RuleStore>(s.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
+    };
+    let arc = Arc::new(loaded);
+    if let Ok(mut guard) = cache().write() {
+        *guard = Some((path, Arc::clone(&arc)));
     }
-    std::fs::read_to_string(path)
-        .ok()
-        .and_then(|s| serde_json::from_str::<RuleStore>(s.trim_start_matches('\u{feff}')).ok())
-        .unwrap_or_default()
+    arc
 }
 
 pub fn save_to(path: &Path, store: &RuleStore) -> std::io::Result<()> {
@@ -100,14 +137,21 @@ pub fn save_to(path: &Path, store: &RuleStore) -> std::io::Result<()> {
     }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(path, json)
+    std::fs::write(path, json)?;
+    // Keep the in-memory cache coherent when writing the active `store_path()`.
+    if store_path().as_deref() == Some(path)
+        && let Ok(mut guard) = cache().write()
+    {
+        *guard = Some((path.to_path_buf(), Arc::new(store.clone())));
+    }
+    Ok(())
 }
 
 static LAST_PREVIEW: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Enable or disable a rule by index and persist `aerorules.json`.
 pub fn toggle_rule(index: usize) {
-    let mut store = load();
+    let mut store = (*load()).clone();
     if let Some(r) = store.rules.get_mut(index) {
         r.enabled = !r.enabled;
         if let Some(path) = store_path() {
@@ -118,7 +162,7 @@ pub fn toggle_rule(index: usize) {
 
 /// Remove a rule by index and persist `aerorules.json`.
 pub fn remove_rule(index: usize) {
-    let mut store = load();
+    let mut store = (*load()).clone();
     if index < store.rules.len() {
         store.rules.remove(index);
         if let Some(path) = store_path() {
@@ -129,7 +173,7 @@ pub fn remove_rule(index: usize) {
 
 /// Add a rule if one with the same name doesn't already exist.
 pub fn add_rule(rule: AeroRule) -> bool {
-    let mut store = load();
+    let mut store = (*load()).clone();
     if store.rules.iter().any(|r| r.name.eq_ignore_ascii_case(&rule.name)) {
         return false;
     }
@@ -181,6 +225,24 @@ pub fn last_preview() -> Option<String> {
 /// Return the user's Downloads folder if available.
 pub fn downloads_dir() -> Option<PathBuf> {
     dirs::download_dir()
+}
+
+/// Enable or disable the real-time Aero Rules Daemon and persist `aerorules.json`.
+pub fn set_watch_enabled(enabled: bool) {
+    let mut store = (*load()).clone();
+    store.watch_enabled = enabled;
+    if let Some(path) = store_path() {
+        let _ = save_to(&path, &store);
+    }
+}
+
+/// Return the effective folders to watch (configured `watch_folders`, or Downloads if empty).
+pub fn effective_watch_folders(store: &RuleStore) -> Vec<PathBuf> {
+    if !store.watch_folders.is_empty() {
+        store.watch_folders.iter().filter(|p| p.is_dir()).cloned().collect()
+    } else {
+        downloads_dir().into_iter().filter(|p| p.is_dir()).collect()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -281,5 +343,17 @@ mod tests {
         assert!(dir.join("Documentos").join("a.pdf").is_file());
         assert!(dir.join("Imágenes").join("b.png").is_file());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_returns_cached_arc_until_invalidated() {
+        use std::sync::Arc;
+        super::invalidate_cache();
+        let first = super::load();
+        let second = super::load();
+        assert!(Arc::ptr_eq(&first, &second), "consecutive loads must reuse cached Arc");
+        super::invalidate_cache();
+        let third = super::load();
+        assert!(!Arc::ptr_eq(&first, &third), "invalidation must force fresh load");
     }
 }

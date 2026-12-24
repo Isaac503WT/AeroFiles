@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: Isaac503WT.AeroFiles
+PackageVersion: __VERSION__
+PackageLocale: en-US
+Publisher: Isaac503WT
+PublisherUrl: https://github.com/Isaac503WT
+PublisherSupportUrl: https://github.com/Isaac503WT/AeroFiles/issues
+PackageName: AeroFiles
+PackageUrl: https://isaac503wt.github.io/AeroFiles/
+License: MIT
+LicenseUrl: https://github.com/Isaac503WT/AeroFiles/blob/main/LICENSE
+ShortDescription: Fast GPU-accelerated Windows file explorer built with Rust and GPUI.
+Description: AeroFiles is a modern Windows file manager powered by Rust and GPUI featuring AeroCloud (rclone), AeroSpaces, 15 built-in themes, DirectLook preview, Aero Rename, Aero Rules, deep search, and an integrated terminal.
+Tags:
+  - file-manager
+  - file-explorer
+  - rust
+  - gpui
+  - rclone
+  - windows
+ReleaseNotesUrl: https://github.com/Isaac503WT/AeroFiles/releases/tag/v__VERSION__
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

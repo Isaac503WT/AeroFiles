@@ -1070,6 +1070,8 @@ fn paste_virtual_as(cx: &mut App, dest: std::path::PathBuf, clash: rf_win::vfile
 #[allow(clippy::type_complexity)]
 static ARRIVING: std::sync::Mutex<Vec<(u64, std::path::PathBuf, std::time::SystemTime, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
 static ARRIVING_NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+/// Lock-free count of active arriving entries so `render_rows` skips locking `ARRIVING` when idle.
+static ARRIVING_COUNT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Holds a destination in [`ARRIVING`] for as long as its transfer runs.
 struct Arriving(u64);
@@ -1079,12 +1081,18 @@ impl Arriving {
         let id = ARRIVING_NEXT.fetch_add(1, Ordering::Relaxed);
         let names = sources.iter().filter_map(|s| s.file_name().map(|n| n.to_string_lossy().into_owned())).collect();
         ARRIVING.lock().unwrap().push((id, dest.to_path_buf(), std::time::SystemTime::now(), names));
+        ARRIVING_COUNT.fetch_add(1, Ordering::Release);
         Arriving(id)
     }
 }
 impl Drop for Arriving {
     fn drop(&mut self) {
-        ARRIVING.lock().unwrap().retain(|(id, _, _, _)| *id != self.0);
+        let mut g = ARRIVING.lock().unwrap();
+        let before = g.len();
+        g.retain(|(id, _, _, _)| *id != self.0);
+        if g.len() < before {
+            ARRIVING_COUNT.fetch_sub(before - g.len(), Ordering::Release);
+        }
     }
 }
 
@@ -1092,6 +1100,9 @@ impl Drop for Arriving {
 /// arrive): the list marks them (Discord, 2026-12-01: "mark a folder that's still being copied into"). Empty, without a lock held
 /// long, when nothing is being written there.
 pub fn arriving_names_in(dir: &std::path::Path) -> Vec<String> {
+    if ARRIVING_COUNT.load(Ordering::Acquire) == 0 {
+        return Vec::new();
+    }
     ARRIVING.lock().unwrap().iter().filter(|(_, d, _, _)| d.as_path() == dir).flat_map(|(_, _, _, n)| n.iter().cloned()).collect()
 }
 
@@ -1099,6 +1110,9 @@ pub fn arriving_names_in(dir: &std::path::Path) -> Vec<String> {
 /// made after the transfer began. Renaming it then would leave the transfer writing under the old name, which it makes again
 /// (issue 297: "x - Copy" came back with the files going on into it).
 pub fn still_arriving(item: &std::path::Path) -> bool {
+    if ARRIVING_COUNT.load(Ordering::Acquire) == 0 {
+        return false;
+    }
     let Some(parent) = item.parent() else { return false };
     let jobs: Vec<std::time::SystemTime> = ARRIVING.lock().unwrap().iter().filter(|(_, d, _, _)| d.as_path() == parent).map(|(_, _, t, _)| *t).collect();
     if jobs.is_empty() {

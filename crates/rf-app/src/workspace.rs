@@ -888,7 +888,7 @@ pub struct Workspace {
     palette: Option<Entity<crate::command_palette::CommandPalette>>,
     quick_jump: Option<Entity<crate::quick_jump::QuickJump>>,
     quick_jump_return_to_name: bool,
-    bulk: Option<Entity<crate::bulk_rename::BulkRename>>,
+    panels: crate::aero_panels::AeroPanels,
     /// Last window title / session snapshot we pushed (avoid redundant work every frame).
     last_title: String,
     /// Tab strip scrolling (many tabs): keeps the active tab in view.
@@ -964,7 +964,6 @@ pub struct Workspace {
     /// `addons::CHANGES` when `hd_installed` was looked at.
     hd_seen: u64,
     last_session: Vec<String>,
-    _bulk_sub: Option<Subscription>,
     _palette_sub: Option<Subscription>,
     _quick_jump_sub: Option<Subscription>,
     _subs: Vec<Subscription>,
@@ -2737,7 +2736,7 @@ impl Workspace {
             palette: None,
             quick_jump: None,
             quick_jump_return_to_name: false,
-            bulk: None,
+            panels: crate::aero_panels::AeroPanels::new(),
             last_title: String::new(),
             tab_scroll: ScrollHandle::new(),
             sidebar_scroll_hovered: false,
@@ -2778,7 +2777,6 @@ impl Workspace {
             single_pane_once: false,
             hd_seen: crate::addons::CHANGES.load(std::sync::atomic::Ordering::Relaxed),
             last_session: Vec::new(),
-            _bulk_sub: None,
             _palette_sub: None,
             _quick_jump_sub: None,
             _subs: { let mut s = subs; s.push(shelf_sub); s },
@@ -4411,21 +4409,83 @@ impl Workspace {
     }
 
     fn open_bulk_rename(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::bulk_rename::{BulkRename, BulkRenameEvent, can_bulk_rename};
+        use crate::aero_panels::AeroPanels;
+        use crate::bulk_rename::{BulkRenameEvent, can_bulk_rename};
         if !can_bulk_rename(&paths) {
             return;
         }
-        let br = cx.new(|cx| BulkRename::new(paths, window, cx));
-        self._bulk_sub = Some(cx.subscribe_in(&br, window, |this, _, ev: &BulkRenameEvent, window, cx| match ev {
-            BulkRenameEvent::Close => {
-                this.bulk = None;
-                this._bulk_sub = None;
+        let br = AeroPanels::new_bulk_entity(paths, window, cx);
+        let sub = cx.subscribe_in(&br, window, |this, _, ev: &BulkRenameEvent, window, cx| {
+            if AeroPanels::bulk_event_is_close(ev) {
+                this.panels.close_bulk();
                 this.with_tab(cx, |v, cx| v.soft_reload(cx));
                 this.focus_active(window, cx);
                 cx.notify();
             }
-        }));
-        self.bulk = Some(br);
+        });
+        self.panels.attach_bulk(br, sub);
+        cx.notify();
+    }
+
+    fn open_deep_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::aero_panels::AeroPanels;
+        use crate::deep_search_view::DeepSearchEvent;
+        if self.panels.deep_search.is_some() {
+            self.panels.close_deep_search();
+            self.focus_active(window, cx);
+            cx.notify();
+            return;
+        }
+        let root = self
+            .active_tab()
+            .read(cx)
+            .location()
+            .path()
+            .map(Path::to_path_buf)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from(r"C:\"));
+        let view = AeroPanels::new_deep_search_entity(root, window, cx);
+        let sub = cx.subscribe_in(&view, window, |this, _, ev: &DeepSearchEvent, window, cx| {
+            this.panels.close_deep_search();
+            if let Some(target) = AeroPanels::deep_search_target(ev)
+                && let Some(parent) = target.parent()
+            {
+                let select = target.file_name().map(|n| n.to_string_lossy().into_owned());
+                this.open_tab_selecting(Location::Path(parent.to_path_buf()), select, window, cx);
+            }
+            this.focus_active(window, cx);
+            cx.notify();
+        });
+        self.panels.attach_deep_search(view, sub);
+        cx.notify();
+    }
+
+    fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::aero_panels::AeroPanels;
+        use crate::terminal_pane::TerminalEvent;
+        let active_dir = self
+            .active_tab()
+            .read(cx)
+            .location()
+            .path()
+            .map(Path::to_path_buf)
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from(r"C:\"));
+        if self.panels.terminal.is_some() {
+            self.panels.close_terminal();
+            self.focus_active(window, cx);
+            cx.notify();
+            return;
+        }
+        let pane = AeroPanels::new_terminal_entity(active_dir, window, cx);
+        let sub = cx.subscribe_in(&pane, window, |this, _, ev: &TerminalEvent, window, cx| {
+            if AeroPanels::terminal_event_is_close(ev) {
+                this.panels.close_terminal();
+                this.focus_active(window, cx);
+                cx.notify();
+            }
+        });
+        self.panels.attach_terminal(pane, sub);
         cx.notify();
     }
 
@@ -9050,7 +9110,7 @@ impl Workspace {
                                     let title = format!("Espacio \"{}\"", sp_name_menu);
                                     let cur_sp_theme = crate::spaces::theme_of(&sp_id_menu).unwrap_or_default();
                                     let mut theme_items: Vec<crate::fluent_menu::Item> = std::iter::once(String::new())
-                                        .chain(crate::themes::builtin_swatches().into_iter().map(|(n, _, _)| n.to_string()))
+                                        .chain(crate::themes::builtin_swatches().iter().map(|(n, _, _)| (*n).to_string()))
                                         .map(|tname| {
                                             let label = if tname.is_empty() {
                                                 "Ninguno (tema global)".to_string()
@@ -12168,7 +12228,7 @@ impl Render for Workspace {
         }
         // the hosted preview handler is a separate window: hide it whenever something of ours
         // could be under it (pane closed, a dialog or the Status Center open, palette, bulk rename)
-        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.bulk.is_some() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
+        let overlay_open = crate::prompt::current(window, cx).is_some() || crate::conflict_dialog::current(window, cx).is_some() || self.ops.read(cx).open || self.palette.is_some() || self.quick_jump.is_some() || self.panels.any_modal_open() || crate::organizer::is_open(window, cx) || crate::prop_chooser::is_open(window, cx) || crate::torrent_choice::is_open(window, cx);
         let covered = !pane_shown || overlay_open || self.quick_look.is_some();
         self.preview.update(cx, |pv, _| pv.set_occluded(covered));
         // the window the shell engine's questions belong to (issue 187: they opened behind it)
@@ -12662,6 +12722,12 @@ impl Render for Workspace {
                     crate::ctx_menu::open_terminal(dir);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| {
+                this.toggle_terminal(window, cx);
+            }))
+            .on_action(cx.listener(|this, _: &OpenDeepSearch, window, cx| {
+                this.open_deep_search(window, cx);
+            }))
             .on_action(cx.listener(|this, _: &GitClone, window, cx| {
                 let tab = this.active_tab().clone();
                 let dir = tab.read(cx).location().path().map(Path::to_path_buf).or_else(dirs::home_dir);
@@ -12932,6 +12998,7 @@ impl Render for Workspace {
                     .children(bookmarks_bar)
                     .children(top_commandbar)
                     .child(content_area)
+                    .children(self.panels.terminal_element())
                     .when(!windows_theme && !compact, |d| d.child(div().h(px(8.))));
                 match vertical_rail {
                     Some(rail) => h_flex()
@@ -12969,22 +13036,7 @@ impl Render for Workspace {
             .children(crate::torrent_choice::overlay(window, cx))
             .children(crate::conflict_dialog::current(window, cx))
             .children(crate::organizer::overlay(window, cx))
-            .children(self.bulk.clone().map(|br| {
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(hsla(0., 0., 0., 0.3))
-                    // the pointer over the dialog is not over the folder behind it: without this the rows under it kept their hover, and
-                    // their details cards (a folder's name, dates and path) opened over the dialog (issue 3048); the other dialogs' veils do it too
-                    .occlude()
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(br)
-            }))
+            .children(self.panels.render_overlays())
     }
 }
 

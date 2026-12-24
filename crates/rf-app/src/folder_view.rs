@@ -6325,11 +6325,11 @@ impl FolderView {
         // and a folder (Windows' own picture of it) came out blurred (issue 253)
         let thumb_px = picture_px(thumb_px, visual_px, window.scale_factor());
         let ext = ExtDisplay::from_settings(cx.global::<crate::settings::Settings>());
-        let renamed = self.renamed.clone();
         let mut out = Vec::with_capacity(range.len());
         let units = self.grid_grouped().then(|| self.grid_units_now());
         let (_, slice_h) = self.grid_slices();
         let compare_marks = self.compare_marks(cx);
+        let renamed = self.renamed.clone();
         let mut g = GridCellCtx { hover_select, p, tile_w, row_h, thumb_px, style, visual_px, ext, renamed, hover: p.hover, compare_marks, heat_now: cx.global::<crate::settings::Settings>().heatmap.then(now_ms), a11y: window.is_a11y_active() };
         // the row of tiles (by its first tile) that the lines above have drawn already
         let mut drawn = None;
@@ -9813,7 +9813,6 @@ impl FolderView {
         let search_mode = self.is_search();
         let prefs = cx.global::<crate::settings::Settings>();
         let ext = ExtDisplay::from_settings(prefs);
-        let renamed = self.renamed.clone();
         let checkboxes = prefs.show_checkboxes;
         let hover_select = prefs.select_on_hover;
         let names_only = prefs.details_name_only;
@@ -9901,13 +9900,20 @@ impl FolderView {
             // Folder sizes: every visible one with Settings → "Calculate folder sizes", otherwise
             // only those clicked ("Boyutu hesapla"); measured in the background.
             let dir_path = (show_size && measurable && self.entries[ei as usize].is_dir()).then(|| self.path_of(ei)).flatten();
-            let dir_size: Option<String> = dir_path.clone().and_then(|p| {
+            let dir_size: Option<String> = if let Some(ref p) = dir_path {
                 if folder_sizes {
-                    self.folder_size(p, cx).shown(on_disk)
+                    self.folder_size(p.clone(), cx).shown(on_disk)
                 } else {
-                    self.folder_sizes.get(&p).and_then(|s| s.shown(on_disk))
+                    self.folder_sizes.get(p).and_then(|s| s.shown(on_disk))
                 }
-            });
+            } else {
+                None
+            };
+            let is_cut_row = crate::cut_marks::any()
+                && dir_path
+                    .as_ref()
+                    .map(|p| crate::cut_marks::is_cut(p))
+                    .unwrap_or_else(|| self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
             let calc_link = dir_path.filter(|_| dir_size.is_none());
             let e = &self.entries[ei as usize];
             let selected = self.selected.contains(&ei);
@@ -9916,14 +9922,16 @@ impl FolderView {
             let sel_above = selected && vi > 0 && self.visible.get(vi - 1).is_some_and(|e| self.selected.contains(e));
             let sel_below = selected && self.visible.get(vi + 1).is_some_and(|e| self.selected.contains(e));
             let is_cursor = self.cursor == Some(vi);
-            let parent = self.parent_of(ei).map(|d| d.to_path_buf());
-            let cat = parent.as_deref().map_or_else(|| icons::category(e), |d| self.images.update(cx, |c, cx| c.entry_category(d, e, cx)));
-            // (hidden, a cloud file not on this PC, or cut: issue 201)
-            let dim = e.is_hidden() || e.is_cloud_placeholder() || (crate::cut_marks::any() && self.path_of(ei).is_some_and(|p| crate::cut_marks::is_cut(&p)));
-            let name: SharedString = crate::rtl::display_text(&self.row_label(e, ext, renamed.as_ref())).into();
-            // a folder's row shows what is in it (Settings › "Show thumbnails"), a file's its icon
+            let parent = self.parent_of(ei);
             let previews = cx.global::<crate::settings::Settings>().show_thumbnails;
-            let shell_icon = parent.and_then(|d| self.images.update(cx, |c, cx| c.row_picture(&d, e, previews, cx)));
+            // Fetch category and row picture in a single `images.update` call (zero PathBuf clone per row).
+            let (cat, shell_icon) = match parent {
+                Some(d) => self.images.update(cx, |c, cx| (c.entry_category(d, e, cx), c.row_picture(d, e, previews, cx))),
+                None => (icons::category(e), None),
+            };
+            // (hidden, a cloud file not on this PC, or cut: issue 201)
+            let dim = e.is_hidden() || e.is_cloud_placeholder() || is_cut_row;
+            let name: SharedString = crate::rtl::display_text(&self.row_label(e, ext, self.renamed.as_ref())).into();
             let overlay = self.overlay_of(ei, px(16.), cx);
             let e = &self.entries[ei as usize];
             let git_state = self.git.as_ref().and_then(|g| rf_win::git::state_for_child(g, self.parent_of(ei)?, &e.name));

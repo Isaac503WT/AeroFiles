@@ -73,7 +73,7 @@ pub fn refresh_async(cx: &mut App) {
             let mut s = state().lock().unwrap_or_else(|e| e.into_inner());
             *s = next;
         }
-        let _ = cx.update(|cx| cx.refresh_windows());
+        let _ = cx.update(|cx| crate::refresh_active_window(cx));
     })
     .detach();
 }
@@ -289,7 +289,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                     item.2 = !auto_on;
                 }
                 drop(s);
-                cx.refresh_windows();
+                crate::refresh_active_window(cx);
             });
             v.push(
                 h_flex()

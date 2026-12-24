@@ -18,6 +18,7 @@
 //! encoders.
 
 pub mod audio;
+pub mod audio_meta;
 pub mod doc;
 mod doc_read;
 mod doc_write;
@@ -33,6 +34,7 @@ pub mod video;
 pub use picture_more::{Deep, Frame, Metadata, encode_animation, encode_deep, holds_animation, prepare_exif, read_deep, read_exif};
 pub use table::{TableFormat, TableOptions, convert_table_file, table_targets};
 pub use audio::{AudioFormat, AudioOptions, audio_targets, is_audio};
+pub use audio_meta::{AudioMeta, is_audio_meta_ext, read_audio_meta};
 pub use doc::{Block, Converted, DocFormat, Document, convert_document_file, document_targets, is_document_source, natural_cmp};
 pub use pdf::PicturePdf;
 pub use text::{TextFormat, convert_text_file, text_targets};

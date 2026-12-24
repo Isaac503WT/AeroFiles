@@ -13,7 +13,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
 /// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
-pub const AEROFILES_VERSION: &str = "0.5.0";
+pub const AEROFILES_VERSION: &str = "0.6.0";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -243,24 +243,21 @@ static PORTABLE_RELEASE_URL: Mutex<Option<String>> = Mutex::new(None);
 static PORTABLE_RELEASE_TAG: Mutex<Option<String>> = Mutex::new(None);
 /// Local path of a downloaded `AeroFiles-Setup-x64.exe` waiting to be applied on restart.
 static PENDING_SETUP_EXE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// Cached ETag keyed by `(channel_id, prefer_setup)` to avoid hitting GitHub's anonymous rate limit.
+static LAST_RELEASES_ETAG: Mutex<Option<(u8, bool, String)>> = Mutex::new(None);
 
-/// Parse GitHub's `/releases/latest` JSON into `(tag_name, download_url)`.
-/// Prefers a `.zip` portable asset URL, falling back to the release's `html_url`.
-pub fn parse_latest_github_release(json: &str) -> Option<(String, String)> {
-    parse_latest_github_release_for(json, false)
+/// Clears any pending update offer when the user switches update channels.
+pub fn clear_pending_update() {
+    *AVAILABLE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *PORTABLE_RELEASE_TAG.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    *LAST_RELEASES_ETAG.lock().unwrap_or_else(|p| p.into_inner()) = None;
+    if !matches!(state(), State::Downloading(_, _) | State::Preparing(_)) {
+        set(State::Idle);
+    }
 }
 
-/// Parse GitHub's `/releases/latest` JSON choosing either the Inno Setup `.exe` (`prefer_setup = true`)
-/// or the portable `.zip` (`prefer_setup = false`), falling back to the other asset or `html_url`.
-pub fn parse_latest_github_release_for(json: &str, prefer_setup: bool) -> Option<(String, String)> {
-    let val: serde_json::Value = serde_json::from_str(json).ok()?;
-    if val.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
-        return None;
-    }
-    let tag = val.get("tag_name")?.as_str()?.trim().to_string();
-    if tag.is_empty() {
-        return None;
-    }
+fn pick_asset_url(val: &serde_json::Value, prefer_setup: bool) -> String {
     let find_ext = |ext: &str| {
         val.get("assets")
             .and_then(|v| v.as_array())
@@ -280,10 +277,68 @@ pub fn parse_latest_github_release_for(json: &str, prefer_setup: bool) -> Option
     } else {
         find_ext(".zip").or_else(|| find_ext(".exe"))
     };
-    let url = asset_url
+    asset_url
         .or_else(|| val.get("html_url").and_then(|v| v.as_str()).map(str::to_string))
-        .unwrap_or_else(|| format!("{REPO}/releases/latest"));
-    Some((tag, url))
+        .unwrap_or_else(|| format!("{REPO}/releases/latest"))
+}
+
+/// Parse GitHub's `/releases/latest` JSON into `(tag_name, download_url)`.
+/// Prefers a `.zip` portable asset URL, falling back to the release's `html_url`.
+pub fn parse_latest_github_release(json: &str) -> Option<(String, String)> {
+    parse_latest_github_release_for(json, false)
+}
+
+/// Parse GitHub's `/releases/latest` JSON choosing either the Inno Setup `.exe` (`prefer_setup = true`)
+/// or the portable `.zip` (`prefer_setup = false`), falling back to the other asset or `html_url`.
+pub fn parse_latest_github_release_for(json: &str, prefer_setup: bool) -> Option<(String, String)> {
+    let val: serde_json::Value = serde_json::from_str(json).ok()?;
+    if val.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+        return None;
+    }
+    let tag = val.get("tag_name")?.as_str()?.trim().to_string();
+    if tag.is_empty() {
+        return None;
+    }
+    Some((tag, pick_asset_url(&val, prefer_setup)))
+}
+
+/// Parse GitHub's `/releases?per_page=...` array (or a single release object) and return the newest
+/// non-draft release accepted by `channel`.
+pub fn parse_github_releases_for_channel(
+    json: &str,
+    channel: crate::settings::UpdateChannel,
+    prefer_setup: bool,
+) -> Option<(String, String)> {
+    let val: serde_json::Value = serde_json::from_str(json).ok()?;
+    if let Some(arr) = val.as_array() {
+        let mut best: Option<(String, String)> = None;
+        for entry in arr {
+            if entry.get("draft").and_then(|v| v.as_bool()).unwrap_or(false) {
+                continue;
+            }
+            let is_pre = entry.get("prerelease").and_then(|v| v.as_bool()).unwrap_or(false);
+            if channel == crate::settings::UpdateChannel::Stable && is_pre {
+                continue;
+            }
+            let Some(tag) = entry.get("tag_name").and_then(|v| v.as_str()).map(|s| s.trim().to_string()) else {
+                continue;
+            };
+            if tag.is_empty() || !channel.accepts(&tag) {
+                continue;
+            }
+            let replace = match &best {
+                None => true,
+                Some((cur, _)) => newer_than_waiting(&tag, cur),
+            };
+            if replace {
+                best = Some((tag, pick_asset_url(entry, prefer_setup)));
+            }
+        }
+        best
+    } else {
+        let (tag, url) = parse_latest_github_release_for(json, prefer_setup)?;
+        channel.accepts(&tag).then_some((tag, url))
+    }
 }
 
 /// Downloads `AeroFiles-Setup-x64.exe` into `%TEMP%` with progress updates, ready for 1-click silent restart.
@@ -360,7 +415,7 @@ fn download_setup_installer(tag: &str, url: &str) {
     set(State::Ready(tag.to_string()));
 }
 
-/// Check GitHub Releases directly for portable / non-Velopack builds (Option A).
+/// Check GitHub Releases directly for portable / Inno Setup builds according to the active `UpdateChannel`.
 fn check_github_release_portable(quiet: bool) {
     if let Some(left) = rate_limit_left(*RATE_LIMITED_AT.lock().unwrap_or_else(|p| p.into_inner()), std::time::Instant::now()) {
         if !quiet {
@@ -372,28 +427,59 @@ fn check_github_release_portable(quiet: bool) {
     if !quiet {
         set(State::Checking);
     }
-    let api = format!("{}/releases/latest", REPO.replace("https://github.com/", "https://api.github.com/repos/"));
+    let channel = update_channel().effective(AEROFILES_VERSION);
+    let ch_id = match channel {
+        crate::settings::UpdateChannel::Stable => 0u8,
+        crate::settings::UpdateChannel::Canary => 1u8,
+        crate::settings::UpdateChannel::Nightly => 2u8,
+    };
+    let prefer_setup = rf_win::portable::data_dir().is_none();
+    let repo_api = REPO.replace("https://github.com/", "https://api.github.com/repos/");
+    let api = if channel == crate::settings::UpdateChannel::Stable {
+        format!("{repo_api}/releases/latest")
+    } else {
+        format!("{repo_api}/releases?per_page=20")
+    };
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(10)))
         .http_status_as_error(false)
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .into();
-    let resp = agent
+    let mut req = agent
         .get(&api)
         .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
-        .header("Accept", "application/vnd.github+json")
-        .call();
+        .header("Accept", "application/vnd.github+json");
+    if let Some((cached_ch, cached_setup, etag)) = LAST_RELEASES_ETAG.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        && cached_ch == ch_id
+        && cached_setup == prefer_setup
+    {
+        req = req.header("If-None-Match", etag);
+    }
+    let resp = req.call();
     match resp {
+        Ok(r) if r.status() == 304 => {
+            if !quiet {
+                let pending = PORTABLE_RELEASE_TAG.lock().unwrap_or_else(|p| p.into_inner()).clone();
+                match pending {
+                    Some(tag) if newer_than_waiting(&tag, AEROFILES_VERSION) => set(State::Available(tag)),
+                    _ => set(State::UpToDate),
+                }
+            }
+        }
         Ok(mut r) if r.status() == 200 => {
+            if let Some(etag) = r.headers().get("etag").and_then(|v| v.to_str().ok()).map(str::to_string) {
+                *LAST_RELEASES_ETAG.lock().unwrap_or_else(|p| p.into_inner()) = Some((ch_id, prefer_setup, etag));
+            }
             let Ok(text) = r.body_mut().read_to_string() else {
                 if !quiet {
                     set(State::Failed("No se pudo leer la respuesta de GitHub.".to_string()));
                 }
                 return;
             };
-            let prefer_setup = rf_win::portable::data_dir().is_none();
-            let Some((tag, url)) = parse_latest_github_release_for(&text, prefer_setup) else {
+            let Some((tag, url)) = parse_github_releases_for_channel(&text, channel, prefer_setup) else {
+                *PORTABLE_RELEASE_URL.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                *PORTABLE_RELEASE_TAG.lock().unwrap_or_else(|p| p.into_inner()) = None;
                 if !quiet {
                     set(State::UpToDate);
                 }
@@ -838,14 +924,31 @@ pub fn spawn_checks(cx: &mut gpui_kit::App, changed: impl Fn(&mut gpui_kit::App)
     .detach();
 }
 
-/// Redraws the windows a few times a second while a check or download runs (progress on About).
+/// Redraws the active window while a check or download runs, skipping ticks where state/percent did not change.
 pub async fn redraw_while_busy(cx: &mut gpui_kit::AsyncApp) {
+    fn key_of(s: &State) -> (u8, u8) {
+        match s {
+            State::Checking => (1, 0),
+            State::Downloading(_, pct) => (2, *pct),
+            State::Preparing(_) => (3, 0),
+            State::Available(_) => (4, 0),
+            State::Ready(_) => (5, 0),
+            State::UpToDate => (6, 0),
+            State::Failed(_) => (7, 0),
+            _ => (0, 0),
+        }
+    }
     cx.background_executor().timer(Duration::from_millis(50)).await;
+    let mut last_key = None;
     while busy() {
-        cx.update(|cx| cx.refresh_windows());
+        let cur = key_of(&state());
+        if last_key != Some(cur) {
+            last_key = Some(cur);
+            cx.update(|cx| crate::refresh_active_window(cx));
+        }
         cx.background_executor().timer(Duration::from_millis(150)).await;
     }
-    cx.update(|cx| cx.refresh_windows());
+    cx.update(|cx| crate::refresh_active_window(cx));
 }
 
 /// [`restart_to_update`] as the interface asks for it: every window's open tabs are written first. The restart ends this process
@@ -1201,31 +1304,42 @@ mod tests {
 
     #[test]
     fn parses_github_latest_release_for_portable_notifier() {
-        use super::{AEROFILES_VERSION, parse_latest_github_release, parse_latest_github_release_for};
+        use super::{AEROFILES_VERSION, parse_github_releases_for_channel, parse_latest_github_release, parse_latest_github_release_for};
+        use crate::settings::UpdateChannel;
         let json = r#"{
-            "tag_name": "v0.6.0",
+            "tag_name": "v0.7.0",
             "draft": false,
-            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0",
+            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.7.0",
             "assets": [
                 {
                     "name": "AeroFiles-Portable-x64.zip",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Portable-x64.zip"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Portable-x64.zip"
                 },
                 {
                     "name": "AeroFiles-Setup-x64.exe",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Setup-x64.exe"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
                 }
             ]
         }"#;
         let (tag, url) = parse_latest_github_release(json).expect("valid release json");
-        assert_eq!(tag, "v0.6.0");
+        assert_eq!(tag, "v0.7.0");
         assert!(url.ends_with("AeroFiles-Portable-x64.zip"));
         let (setup_tag, setup_url) = parse_latest_github_release_for(json, true).expect("valid setup json");
-        assert_eq!(setup_tag, "v0.6.0");
+        assert_eq!(setup_tag, "v0.7.0");
         assert!(setup_url.ends_with("AeroFiles-Setup-x64.exe"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.6.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.5.0", AEROFILES_VERSION));
-        assert!(!newer_than_waiting("v0.4.0", AEROFILES_VERSION));
+
+        let feed = r#"[
+            {"tag_name": "v0.6.1-nightly.20261224", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.6.1-beta.1", "draft": false, "prerelease": true, "assets": []},
+            {"tag_name": "v0.6.0", "draft": false, "prerelease": false, "assets": []},
+            {"tag_name": "v0.9.0", "draft": true, "prerelease": false, "assets": []}
+        ]"#;
+        assert_eq!(parse_github_releases_for_channel(feed, UpdateChannel::Stable, true).unwrap().0, "v0.6.0");
+        assert_eq!(parse_github_releases_for_channel(feed, UpdateChannel::Canary, true).unwrap().0, "v0.6.1-beta.1");
+        assert_eq!(parse_github_releases_for_channel(feed, UpdateChannel::Nightly, true).unwrap().0, "v0.6.1-nightly.20261224");
 
         let draft = r#"{"tag_name": "v9.9.9", "draft": true}"#;
         assert!(parse_latest_github_release(draft).is_none());

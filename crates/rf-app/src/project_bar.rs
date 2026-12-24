@@ -195,8 +195,9 @@ pub fn render(
                     let ide = cx.global::<crate::settings::Settings>().ide_path.clone();
                     crate::workspace::open_in_ide(dir_ide.clone(), ide);
                 }))
-                .child(bar_btn("pb-term", p, L::SquareTerminal, "Terminal", move |_, _| {
-                    crate::ctx_menu::open_terminal(dir_term.clone());
+                .child(bar_btn("pb-term", p, L::SquareTerminal, "Terminal", move |window, cx| {
+                    let _ = &dir_term;
+                    window.dispatch_action(Box::new(crate::actions::ToggleTerminal), cx);
                 }))
                 .when(git_root.is_some(), |d| {
                     d.child(bar_btn("pb-sync", p, L::RefreshCw, "Sync", |window, cx| {

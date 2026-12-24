@@ -1,6 +1,7 @@
 //! rf-core: platform-independent model for rustyfiles (entries, sorting, filtering, navigation).
 
 pub mod cliphist;
+pub mod deep_search;
 pub mod ical;
 pub mod addrcmd;
 pub mod entry;

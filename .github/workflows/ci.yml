@@ -41,8 +41,8 @@ jobs:
       - name: Check core crates
         run: cargo check -p rf-app -p rf-launcher -p rf-elevate -p rf-dialog
 
-      - name: Run unit tests (rf-i18n, rf-win)
-        run: cargo test -p rf-i18n -p rf-win --lib
+      - name: Run unit tests (rf-core, rf-i18n, rf-win)
+        run: cargo test -p rf-core -p rf-i18n -p rf-win --lib
 
       - name: Run focused unit tests (rf-app)
         run: |
@@ -51,3 +51,6 @@ jobs:
           cargo test -p rf-app --lib places::google_drive_mount_tests
           cargo test -p rf-app --lib settings_nav::tests
           cargo test -p rf-app --lib settings_reset::tests
+          cargo test -p rf-app --lib bulk_rename::tests
+          cargo test -p rf-app --lib rules::tests
+          cargo test -p rf-app --lib installer::tests

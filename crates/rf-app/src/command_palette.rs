@@ -115,6 +115,8 @@ fn commands() -> Vec<Cmd> {
         cmd!("Önizleme paneli", "Alt+P", L::PanelRight, TogglePreview),
         cmd!("Kenar çubuğu", "Ctrl+B", L::PanelLeft, ToggleSidebar),
         cmd!("Terminalde aç", "Ctrl+Shift+`", L::SquareTerminal, OpenTerminal),
+        cmd!("Terminal integrada Aero", "Ctrl+`", L::SquareTerminal, ToggleTerminal),
+        cmd!("Búsqueda profunda (contenido/filtros)", "Ctrl+Alt+F", L::Search, OpenDeepSearch),
         cmd!("Terminalde yönetici olarak aç", "", L::ShieldCheck, OpenTerminalAdmin),
         cmd!("Düzenleyicide aç", "", L::Code, OpenInIde),
         cmd!("Metin düzenleyicide düzenle", "F4", L::FilePen, EditFiles),

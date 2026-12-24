@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v0.5.0)"
+        description: "Release tag (e.g. v0.6.0 or v0.6.0-beta.1)"
         required: true
-        default: "v0.5.0"
+        default: "v0.6.0"
 
 permissions:
   contents: write
@@ -38,6 +38,32 @@ jobs:
             "$($rc.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
             "RC=$($rc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
+
+      - name: Validate release tag matches AEROFILES_VERSION
+        id: meta
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "${{ github.event.inputs.tag_name || github.ref_name }}"
+          $isPrerelease = $tag -match '-(alpha|beta|canary|rc|nightly)'
+          if ($tag -match '^v(\d+\.\d+\.\d+)') {
+            $tagBase = $Matches[1]
+          } else {
+            throw "Invalid release tag format: $tag (expected vX.Y.Z or vX.Y.Z-prerelease)"
+          }
+          $installerRs = Get-Content "crates/rf-app/src/installer.rs" -Raw
+          if ($installerRs -match 'pub const AEROFILES_VERSION:\s*&str\s*=\s*"([^"]+)"') {
+            $codeVer = $Matches[1]
+          } else {
+            throw "Could not read AEROFILES_VERSION from crates/rf-app/src/installer.rs"
+          }
+          if ($codeVer -ne $tagBase) {
+            throw "Version mismatch: tag '$tag' ($tagBase) != AEROFILES_VERSION ($codeVer)"
+          }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "version=$tagBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          Write-Host "[OK] Tag=$tag Version=$tagBase Prerelease=$isPrerelease"
 
       - name: Build release binaries
         shell: pwsh
@@ -104,6 +130,44 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Get-Item "dist/out/AeroFiles-Setup-x64.exe" | Format-List Name, Length
 
+      - name: Run smoke tests before publishing
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & scripts/smoke-test.ps1 -StageDir "dist/AeroFiles" -ExpectPortable -RunCargoThemeTest
+          & scripts/smoke-test.ps1 -StageDir "dist/AeroFiles-Setup"
+
+      - name: Generate SHA256SUMS.txt
+        id: hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $portable = Get-FileHash -Algorithm SHA256 "dist/out/AeroFiles-Portable-x64.zip"
+          $setup = Get-FileHash -Algorithm SHA256 "dist/out/AeroFiles-Setup-x64.exe"
+          @(
+            "$($portable.Hash.ToLowerInvariant())  AeroFiles-Portable-x64.zip",
+            "$($setup.Hash.ToLowerInvariant())  AeroFiles-Setup-x64.exe"
+          ) | Set-Content -Path "dist/out/SHA256SUMS.txt" -Encoding ASCII
+          Get-Content "dist/out/SHA256SUMS.txt"
+          "portable_sha256=$($portable.Hash.ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          "setup_sha256=$($setup.Hash.ToUpperInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+
+      - name: Generate WinGet and Scoop manifests (stable only)
+        if: steps.meta.outputs.prerelease == 'false'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & scripts/update-manifests.ps1 `
+            -Version "${{ steps.meta.outputs.version }}" `
+            -SetupSha256 "${{ steps.hashes.outputs.setup_sha256 }}" `
+            -PortableSha256 "${{ steps.hashes.outputs.portable_sha256 }}" `
+            -OutDir "dist/manifests"
+          if (Get-Command winget -ErrorAction SilentlyContinue) {
+            winget validate --manifest "dist/manifests/winget"
+          } else {
+            Write-Host "[SKIP] winget CLI not present on runner"
+          }
+
       - name: Upload workflow artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -111,14 +175,18 @@ jobs:
           path: |
             dist/out/AeroFiles-Portable-x64.zip
             dist/out/AeroFiles-Setup-x64.exe
+            dist/out/SHA256SUMS.txt
+            dist/manifests/**
 
       - name: Publish GitHub Release
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.event.inputs.tag_name || github.ref_name }}
-          name: AeroFiles ${{ github.event.inputs.tag_name || github.ref_name }}
+          tag_name: ${{ steps.meta.outputs.tag }}
+          name: AeroFiles ${{ steps.meta.outputs.tag }}
+          prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: |
             dist/out/AeroFiles-Portable-x64.zip
             dist/out/AeroFiles-Setup-x64.exe
+            dist/out/SHA256SUMS.txt
           generate_release_notes: true
