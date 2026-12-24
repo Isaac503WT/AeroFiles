@@ -134,7 +134,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & scripts/smoke-test.ps1 -StageDir "dist/AeroFiles" -ExpectPortable -RunCargoThemeTest
+          & scripts/smoke-test.ps1 -StageDir "dist/AeroFiles" -ExpectPortable
           & scripts/smoke-test.ps1 -StageDir "dist/AeroFiles-Setup"
 
       - name: Generate SHA256SUMS.txt

@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AeroFiles v0.4 — Explorador de archivos ultrarrápido para Windows</title>
-  <meta name="description" content="AeroFiles es un explorador de archivos nativo para Windows escrito en Rust + GPUI: 15 temas oficiales con barra transparente sobre Cristal, AeroCloud multi-nube, AeroSpaces + Focus, Aero Drop, Aero Rules, Aero Profile y auto-actualización en 1 clic.">
+  <title>AeroFiles v0.6.0 — Explorador de archivos ultrarrápido para Windows</title>
+  <meta name="description" content="AeroFiles es un explorador de archivos nativo para Windows escrito en Rust + GPUI: búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://isaac503wt.github.io/AeroFiles/">
-  <meta property="og:title" content="AeroFiles v0.4 — Explorador de archivos en Rust + GPUI">
-  <meta property="og:description" content="15 temas Aero, Cristal transparente, AeroCloud multi-nube, Aero Drop, Aero Rules, Aero Profile e instalador con auto-actualización en 1 clic.">
+  <meta property="og:title" content="AeroFiles v0.6.0 — Explorador de archivos en Rust + GPUI">
+  <meta property="og:description" content="Búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas Aero, AeroCloud y auto-actualización por canales.">
   <meta property="og:image" content="https://isaac503wt.github.io/AeroFiles/showcase/social-preview.png">
   <meta property="og:image:width" content="1280">
   <meta property="og:image:height" content="640">
@@ -387,13 +387,14 @@
       <a class="brand" href="#">
         <span class="brand-dot">A</span>
         <span>AeroFiles</span>
-        <span class="brand-ver">v0.4</span>
+        <span class="brand-ver">v0.6.0</span>
       </a>
       <nav>
         <a href="#video">Tour en video</a>
         <a href="#novedades">Novedades</a>
+        <a href="#atajos">Atajos</a>
         <a href="#galeria">Galería</a>
-        <a href="https://github.com/Isaac503WT/AeroFiles/releases">Releases</a>
+        <a href="https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0">Releases</a>
         <a href="https://github.com/Isaac503WT/AeroFiles">GitHub</a>
       </nav>
     </div>
@@ -405,23 +406,23 @@
         <span class="eyebrow">Rust + GPUI · Windows x64 · Licencia MIT</span>
         <h1>El explorador de archivos<br>que sí se siente tuyo.</h1>
         <p class="lead">
-          <strong>AeroFiles v0.4</strong> combina velocidad nativa en Rust con una interfaz limpia sobre Cristal,
-          <strong>15 temas oficiales</strong>, <strong>AeroCloud multi-nube</strong>, <strong>AeroSpaces + Focus</strong>,
-          <strong>Aero Drop</strong>, <strong>Aero Rules</strong> y auto-actualización silenciosa en 1 clic.
+          <strong>AeroFiles v0.6.0</strong> combina velocidad nativa en Rust con <strong>búsqueda profunda paralela</strong>,
+          <strong>terminal ConPTY integrada</strong>, <strong>Aero Rename</strong>, <strong>Aero Rules Daemon</strong>,
+          <strong>DirectLook enriquecido</strong>, <strong>15 temas oficiales</strong> y <strong>AeroCloud multi-nube</strong>.
         </p>
 
         <div class="cta-row">
-          <a id="setup-btn" class="btn btn-primary" href="https://github.com/Isaac503WT/AeroFiles/releases/latest">
-            ⬇ Descargar Instalador (Setup.exe)
+          <a id="setup-btn" class="btn btn-primary" href="https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Setup-x64.exe">
+            ⬇ Descargar v0.6.0 (Setup.exe)
           </a>
-          <a id="portable-btn" class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles/releases/latest">
-            📦 Descargar Portable (.zip)
+          <a id="portable-btn" class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Portable-x64.zip">
+            📦 Portable (.zip)
           </a>
           <a class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles">
             Ver código
           </a>
         </div>
-        <p id="release-meta" class="release-meta">Windows 10/11 (x64) · Instalador por usuario sin admin · Auto-actualización en 1 clic</p>
+        <p id="release-meta" class="release-meta">v0.6.0 · Setup 30.2 MB · Portable 42.0 MB · Windows 10/11 (x64) · Canales Estable / Beta / Nightly</p>
 
         <div class="theme-strip" aria-label="Vista previa interactiva de temas Aero">
           <span class="theme-strip-label">Prueba los acentos Aero:</span>
@@ -459,49 +460,62 @@
       </section>
 
       <section id="novedades">
-        <h2 class="sec-title">Todo lo nuevo en AeroFiles v0.4</h2>
-        <p class="sec-sub">Diseñado desde cero para diferenciarse tanto del Explorador de Windows como de otros gestores.</p>
+        <h2 class="sec-title">Todo lo nuevo en AeroFiles v0.6.0</h2>
+        <p class="sec-sub">Potencia real para desarrolladores y uso diario sin sacrificar fluidez en GPUI ni bajo consumo de memoria.</p>
         <div class="grid">
           <article class="card">
-            <span class="card-badge">Nuevo v0.4</span>
-            <h3>🎨 Galería de 15 temas + Cristal</h3>
-            <p>Cambia al instante entre <em>Aero</em>, <em>OLED</em>, <em>Sunset</em>, <em>Amber</em>, <em>Emerald</em>, <em>Violet</em> y 9 estilos más, con carpetas SVG teñidas a juego y barra superior transparente sobre Cristal.</p>
+            <span class="card-badge">Nuevo v0.6.0</span>
+            <h3>🔎 Búsqueda profunda paralela</h3>
+            <p>Pulsa <code>Ctrl+Alt+F</code> para buscar contenido dentro de archivos y usar filtros naturales (<code>size:</code>, <code>modified:</code>, <code>content:</code>) con detección inteligente de SSD vs. HDD.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.4</span>
-            <h3>📥 Aero Drop (bandeja flotante)</h3>
-            <p>Reúne archivos de varias carpetas desde el menú contextual o <code>Ctrl+Shift+P</code>. Una pastilla flotante abajo a la derecha te permite copiarlos o moverlos juntos en 1 clic.</p>
+            <span class="card-badge">Nuevo v0.6.0</span>
+            <h3>✏️ Aero Rename</h3>
+            <p>Renombrado masivo con vista previa en tiempo real (<em>Antes → Después</em>), Regex, numeración secuencial, limpieza de caracteres y exclusión individual por archivo.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.4</span>
-            <h3>🧹 Aero Rules (auto-organizador)</h3>
-            <p>Organiza Descargas en 1 clic con reglas editables e interruptores en vivo en <em>Configuración → Archivos</em> (Documentos, Imágenes, Comprimidos e Instaladores +30 días).</p>
+            <span class="card-badge">Nuevo v0.6.0</span>
+            <h3>💻 Terminal ConPTY integrada</h3>
+            <p>Panel inferior virtualizado en GPUI (<code>Ctrl+`</code>) sincronizado con la carpeta actual y la barra de proyectos, con <em>coalescing</em> a 60 FPS y respeto al scroll manual.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.4</span>
-            <h3>☁️ AeroCloud + Aero Profile</h3>
-            <p>Monta Google Drive, Dropbox, MEGA, OneDrive o Nextcloud con <strong>cuota real</strong> y respalda/restaura tu perfil completo (<code>settings.toml</code>, espacios, reglas y etiquetas) en la nube.</p>
+            <span class="card-badge">Nuevo v0.6.0</span>
+            <h3>👁️ DirectLook enriquecido</h3>
+            <p>Vista rápida con <code>Espacio</code>: visor tabular instantáneo para JSON/NDJSON, mejoras en CSV, resaltado de sintaxis y metadatos de audio (título, artista, duración, bitrate).</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">Nuevo v0.6.0</span>
+            <h3>🧹 Aero Rules Daemon</h3>
+            <p>Vigilancia de carpetas en tiempo real con <em>debounce</em> y caché en memoria, ignorando descargas activas (<code>.crdownload</code>, <code>.part</code>, <code>.tmp</code>).</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">Nuevo v0.6.0</span>
+            <h3>🚀 Canales, WinGet y Scoop</h3>
+            <p>Selector de canal (<strong>Estable / Beta / Nightly</strong>) en <em>Configuración → Acerca de</em> y soporte de manifiestos para <strong>WinGet</strong> y <strong>Scoop</strong>.</p>
           </article>
           <article class="card">
             <span class="card-badge">Identidad</span>
-            <h3>🗂️ AeroSpaces + Aero Focus</h3>
-            <p>Guarda grupos completos de pestañas y panel doble en <code>aerospaces.json</code>, ahora con tema de color propio por espacio que se activa automáticamente.</p>
-          </article>
-          <article class="card">
-            <span class="card-badge">Dev UX</span>
-            <h3>🌿 Barra de proyecto + SHA-256</h3>
-            <p>Franja contextual para repos Rust, Node, Python, Go y Git con botones a Editor, Terminal, Sync y GitHub, más copia de <strong>SHA-256</strong> en 1 clic desde el inspector.</p>
-          </article>
-          <article class="card">
-            <span class="card-badge">Actualizador</span>
-            <h3>⚡ Setup.exe + Auto-Update</h3>
-            <p>Instalador oficial por usuario (sin admin). Desde <em>Configuración → Acerca de</em> descarga y aplica nuevas versiones en silencio y reabre tus pestañas.</p>
+            <h3>🎨 15 temas + AeroCloud</h3>
+            <p>Galería visual con 15 temas oficiales, carpetas SVG teñidas, AeroCloud multi-nube con cuota real, AeroSpaces + Focus, Aero Drop y respaldo Aero Profile.</p>
           </article>
           <article class="card">
             <span class="card-badge">Motor</span>
-            <h3>🚀 Rust + GPUI nativo</h3>
-            <p>Renderizado acelerado por GPU, I/O asíncrono, vista previa instantánea (<code>Espacio</code>), navegación de ZIP/RAR/7z/ISO y modo 100 % portable opcional.</p>
+            <h3>⚡ Optimización GPUI + Rust</h3>
+            <p>Menos repintados globales, cachés <code>OnceLock</code> para temas y reglas, fast-path sin lock en copias y navegación fluida en ZIP/RAR/7z/ISO y modo portable.</p>
           </article>
+        </div>
+      </section>
+
+      <section id="atajos">
+        <h2 class="sec-title">Atajos útiles</h2>
+        <p class="sec-sub">Controla AeroFiles y sus nuevas herramientas sin levantar las manos del teclado.</p>
+        <div class="grid">
+          <article class="card"><h3><code>Ctrl+Alt+F</code></h3><p>Búsqueda profunda paralela (contenido y filtros <code>size:</code>, <code>modified:</code>, <code>content:</code>).</p></article>
+          <article class="card"><h3><code>Ctrl+`</code> / <code>Ctrl+Alt+T</code></h3><p>Abrir u ocultar la terminal ConPTY integrada en la carpeta actual.</p></article>
+          <article class="card"><h3><code>Ctrl+Shift+P</code> / <code>F1</code></h3><p>Paleta de comandos (Git, Aero Drop, Aero Rules, Aero Profile, Bienvenida).</p></article>
+          <article class="card"><h3><code>Espacio</code></h3><p>Vista previa rápida (<em>DirectLook</em>: JSON/NDJSON, CSV, código, audio, PDF, imágenes).</p></article>
+          <article class="card"><h3><code>Ctrl+Shift+D</code> / <code>F6</code></h3><p>Activar o alternar el panel doble lado a lado.</p></article>
+          <article class="card"><h3><code>Ctrl+T</code> / <code>Ctrl+W</code> / <code>Ctrl+F</code></h3><p>Nueva pestaña / cerrar pestaña / búsqueda rápida indexada.</p></article>
         </div>
       </section>
 

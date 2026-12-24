@@ -1,16 +1,16 @@
 <p align="center">
-  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.4 — Explorador de archivos ultrarrápido para Windows" width="100%">
+  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.6.0 — Explorador de archivos ultrarrápido para Windows" width="100%">
 </p>
 
 <h1 align="center">AeroFiles</h1>
 
 <p align="center">
-  <b>Explorador de archivos ultrarrápido para Windows escrito en Rust + GPUI, con 15 temas oficiales, AeroCloud multi-nube, AeroSpaces, Aero Drop, Aero Rules y auto-actualización en 1 clic.</b>
+  <b>Explorador de archivos ultrarrápido para Windows escrito en Rust + GPUI, con búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.</b>
 </p>
 
 <p align="center">
-  <a href="https://github.com/Isaac503WT/AeroFiles/releases/latest"><img src="https://img.shields.io/github/v/release/Isaac503WT/AeroFiles?color=38bdf8&label=Release" alt="Último Release"></a>
-  <a href="https://isaac503wt.github.io/AeroFiles/"><img src="https://img.shields.io/badge/Landing_Page-AeroFiles_v0.4-0ea5e9" alt="Landing Page"></a>
+  <a href="https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0"><img src="https://img.shields.io/github/v/release/Isaac503WT/AeroFiles?color=38bdf8&label=Release" alt="Último Release"></a>
+  <a href="https://isaac503wt.github.io/AeroFiles/"><img src="https://img.shields.io/badge/Landing_Page-AeroFiles_v0.6.0-0ea5e9" alt="Landing Page"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-2563eb" alt="Windows x64">
   <img src="https://img.shields.io/badge/Rust-GPUI-f97316" alt="Rust + GPUI">
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-MIT-22c55e" alt="Licencia MIT"></a>
@@ -18,11 +18,12 @@
 
 ---
 
-## Descarga rápida
+## Descarga rápida (v0.6.0)
 
-- **Instalador oficial recomendado (`AeroFiles-Setup-x64.exe`):** instalación por usuario (sin pedir admin) con **auto-actualización silenciosa en 1 clic** desde *Configuración → Acerca de*.
-- **Versión portable (`AeroFiles-Portable-x64.zip`):** carpeta única con marcador `.aerofiles-portable` que guarda todo en `data\`.
-- **Descargas y página web:** **[isaac503wt.github.io/AeroFiles](https://isaac503wt.github.io/AeroFiles/)** · **[GitHub Releases](https://github.com/Isaac503WT/AeroFiles/releases/latest)**
+- **Instalador oficial recomendado (`AeroFiles-Setup-x64.exe`):** **[Descargar v0.6.0 Setup](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Setup-x64.exe)** — instalación por usuario (sin pedir admin) con **auto-actualización silenciosa en 1 clic** y selector de canal (*Estable / Beta / Nightly*).
+- **Versión portable (`AeroFiles-Portable-x64.zip`):** **[Descargar v0.6.0 Portable](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Portable-x64.zip)** — carpeta única con marcador `.aerofiles-portable` que guarda todo en `data\`.
+- **Verificación de integridad:** **[SHA256SUMS.txt](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/SHA256SUMS.txt)** · Soporte de manifiestos para **WinGet** (`packaging/winget/`) y **Scoop** (`packaging/scoop/`).
+- **Descargas y página web:** **[isaac503wt.github.io/AeroFiles](https://isaac503wt.github.io/AeroFiles/)** · **[GitHub Releases](https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0)**
 
 ---
 
@@ -52,7 +53,16 @@
 
 ---
 
-## Novedades y características principales
+## Novedades en v0.6.0
+
+- **Búsqueda profunda paralela (`Ctrl+Alt+F`):** búsqueda de contenido dentro de archivos y filtros naturales (`size:`, `modified:`, `content:`) con detección inteligente de SSD vs. HDD (`seek_penalty`) y cancelación en vivo.
+- **Aero Rename (Renombrado masivo):** vista previa en tiempo real (*Antes → Después*), Regex, numeración secuencial, pestaña **Limpiar** (acentos, espacios, símbolos) y exclusión individual por archivo.
+- **Terminal ConPTY integrada (``Ctrl+` ``):** panel inferior virtualizado en GPUI sincronizado con la carpeta actual y la barra inteligente de proyectos, con *coalescing* a ~16 ms y respeto al scroll manual.
+- **DirectLook enriquecido (`Espacio`):** visor tabular instantáneo para JSON/NDJSON sin doble I/O, barra de resumen en CSV/TSV, resaltado de sintaxis y metadatos de audio (título, artista, álbum, duración, bitrate).
+- **Aero Rules Daemon:** vigilancia de carpetas en tiempo real (`notify`) con *debounce* de 1.5 s, exclusión de descargas activas (`.crdownload`, `.part`, `.tmp`) y caché en memoria.
+- **Canales de actualización y gestores de paquetes:** selector de canal (**Estable / Beta / Nightly**) en *Configuración → Acerca de* con caché `ETag`, y plantillas/automatización para **WinGet** y **Scoop**.
+
+## Características principales
 
 - **15 temas oficiales integrados + Galería visual:** *Aero*, *Aero OLED*, *Aero Sunset*, *Aero Amber*, *Aero Crimson*, *Aero Coral*, *Aero Emerald*, *Aero Mint*, *Aero Cyan*, *Aero Ocean*, *Aero Indigo*, *Aero Violet*, *Aero Rose*, *Aero Slate* y *Aero OLED Gold* (`themes/aero*`), todos con modo oscuro/claro, **barra superior transparente sobre Cristal/Glass** y chip **`Nativo`** en *Configuración → Apariencia*.
 - **19 Aero Icons vectoriales SVG:** iconos propios para archivos y carpetas semánticas (`.git/.github`, `crates/src/scripts/tools`, `docs`, `Descargas`, `Imágenes/Música/Vídeos`), con `folder.svg` teñido automáticamente al color de cada tema.
@@ -77,6 +87,8 @@
 | `Alt+Enter` | Propiedades del archivo o carpeta |
 | `Ctrl+L` / `Alt+D` | Barra de direcciones / ejecutar comandos |
 | `Ctrl+F` | Búsqueda rápida indexada |
+| `Ctrl+Alt+F` | Búsqueda profunda (contenido y filtros `size:`/`modified:`/`content:`) |
+| ``Ctrl+` `` / `Ctrl+Alt+T` | Abrir u ocultar la terminal ConPTY integrada |
 | `Ctrl+H` | Mostrar u ocultar archivos ocultos |
 | `Ctrl+,` | Configuración |
 
