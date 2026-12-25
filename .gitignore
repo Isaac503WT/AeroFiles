@@ -15,3 +15,7 @@
 graphify-out/
 
 /.agents/
+
+# Remotion promo video deps & cache
+/tools/promo-video/node_modules/
+/tools/promo-video/out/

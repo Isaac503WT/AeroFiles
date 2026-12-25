@@ -27,16 +27,16 @@
 
 ---
 
-## Tour guiado en video v0.4 (con voz y subtítulos)
+## Tour guiado en video v0.6.0 (60 FPS · voz y subtítulos)
 
-🎬 **Reprodúcelo con voz en español y subtítulos sutiles** directamente en la **[landing page oficial](https://isaac503wt.github.io/AeroFiles/#video)** o **[descarga el MP4 HD](docs/showcase/aerofiles-v04-tour.mp4)**.
+🎬 **Reprodúcelo con voz en español y subtítulos sutiles directamente en la [landing page oficial](https://isaac503wt.github.io/AeroFiles/#video)** o **[descarga el MP4 Full HD 60 FPS](docs/showcase/aerofiles-v06-tour.mp4)**.
 
 <p align="center">
   <a href="https://isaac503wt.github.io/AeroFiles/#video">
-    <img src="docs/showcase/hero.png" alt="Ver tour guiado en español de AeroFiles v0.4" width="94%">
+    <img src="docs/showcase/hero.png" alt="Ver tour oficial de AeroFiles v0.6.0" width="94%">
   </a>
   <br>
-  <sub><b>Tour v0.4 · 15 temas Aero, Cristal transparente, Aero Drop, Aero Rules, AeroCloud y Aero Profile</b></sub>
+  <sub><b>Tour v0.6.0 · 15 temas Aero, Búsqueda profunda, DirectLook JSON, Aero Rename, Terminal ConPTY y Panel doble</b></sub>
 </p>
 
 ---

@@ -1,0 +1,20 @@
+[Script Info]
+ScriptType: v4.00+
+PlayResX: 1920
+PlayResY: 1080
+WrapStyle: 2
+ScaledBorderAndShadow: yes
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Subtle,Segoe UI,28,&H00F8FAFC,&H0038BDF8,&H9008101E,&H96050A16,0,0,0,0,100,100,0,0,3,10,0,2,120,120,42,1
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.00,0:00:06.00,Subtle,,0,0,0,,{\fad(160,220)}AeroFiles v0.6.0 — Rust + GPUI y 15 temas sobre Cristal.
+Dialogue: 0,0:00:06.00,0:00:11.00,Subtle,,0,0,0,,{\fad(160,220)}Ctrl+Alt+F: búsqueda profunda paralela con filtros naturales.
+Dialogue: 0,0:00:15.00,0:00:20.00,Subtle,,0,0,0,,{\fad(160,220)}Espacio: DirectLook con JSON tabular, sintaxis y audio.
+Dialogue: 0,0:00:22.00,0:00:29.00,Subtle,,0,0,0,,{\fad(160,220)}Aero Rename: limpia acentos, espacios y símbolos (Antes → Después).
+Dialogue: 0,0:00:31.00,0:00:39.00,Subtle,,0,0,0,,{\fad(160,220)}Ctrl+: terminal ConPTY integrada y fluida a 60 FPS.
+Dialogue: 0,0:00:40.00,0:00:43.00,Subtle,,0,0,0,,{\fad(160,220)}Panel doble y AeroCloud desde la paleta de comandos.
+Dialogue: 0,0:00:44.00,0:00:48.00,Subtle,,0,0,0,,{\fad(160,220)}AeroFiles v0.6.0 — disponible en GitHub, Scoop y WinGet.
