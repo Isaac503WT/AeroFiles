@@ -18,6 +18,7 @@ path = "src/main.rs"
 # reached GitHub. This reaches Velopack's downloads too (one ureq in the tree).
 # (3.5 only: ureq 3.6 makes rustls use aws-lc-rs, a C library built with cmake, which the ARM64 build cannot assume)
 ureq = { version = "~3.5", features = ["socks-proxy", "win-system-proxy"] }
+ring = "0.17"
 sha2.workspace = true
 rf-core.workspace = true
 rf-i18n.workspace = true
