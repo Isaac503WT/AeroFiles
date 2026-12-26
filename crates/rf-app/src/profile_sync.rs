@@ -162,7 +162,7 @@ pub fn restore_confirm_message(remotes: &[String]) -> String {
         many => {
             let list = many.join(", ");
             format!(
-                "Elige arriba el remoto desde el cual restaurar ({list}):\n\n• {files}\n\nSe descargará de <remoto>:{REMOTE_FOLDER} y se guardará primero un respaldo local automático en profile-backups/."
+                "Elige abajo el remoto desde el cual restaurar ({list}):\n\n• {files}\n\nSe descargará de <remoto>:{REMOTE_FOLDER} y se guardará primero un respaldo local automático en profile-backups/."
             )
         }
     }
@@ -318,6 +318,8 @@ mod tests {
         assert!(msg_multi.contains("fakefail"), "msg: {msg_multi}");
         assert!(msg_multi.contains("fakelocal"), "msg: {msg_multi}");
         assert!(msg_multi.contains("AeroFiles-Profile"), "msg: {msg_multi}");
+        assert!(msg_multi.contains("abajo"), "msg: {msg_multi}");
+        assert!(!msg_multi.contains("arriba"), "msg: {msg_multi}");
         assert_eq!(super::resolve_selected_remote(&multi, 1), Some("fakelocal"));
     }
 }
