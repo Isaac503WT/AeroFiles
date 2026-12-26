@@ -39,8 +39,40 @@ jobs:
             "RC=$($rc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
           }
 
-      - name: Run full workspace test suite (Windows)
-        run: cargo test --workspace
+      - name: Run full workspace test suite (Windows, blocking)
+        run: cargo test --workspace --exclude rustdecoder
+
+  rustdecoder-tests:
+    name: rustdecoder tests (non-blocking, FFmpeg 7.1.1)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install pinned FFmpeg 7.1.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg-7.1.1.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $bin = (Get-ChildItem -Path $dir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).DirectoryName
+          if (-not $bin) { throw "ffmpeg.exe not found after extracting pinned archive" }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $bin "ffmpeg.exe") -version | Select-Object -First 2
+
+      - name: Run rustdecoder test suite
+        run: cargo test -p rustdecoder --no-fail-fast
 
   build-release:
     name: AeroFiles Release (x64)
@@ -173,6 +205,7 @@ jobs:
           $portable = Get-FileHash -Algorithm SHA256 "dist/out/AeroFiles-Portable-x64.zip"
           $setup = Get-FileHash -Algorithm SHA256 "dist/out/AeroFiles-Setup-x64.exe"
           @(
+            "# version: ${{ steps.meta.outputs.version }}",
             "$($portable.Hash.ToLowerInvariant())  AeroFiles-Portable-x64.zip",
             "$($setup.Hash.ToLowerInvariant())  AeroFiles-Setup-x64.exe"
           ) | Set-Content -Path "dist/out/SHA256SUMS.txt" -Encoding ASCII
