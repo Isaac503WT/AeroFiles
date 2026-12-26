@@ -473,27 +473,48 @@ pub fn mount_args(remote: &str, letter: char, volname: &str) -> Vec<String> {
     ]
 }
 
-/// Builds the PowerShell script that creates the Windows Startup `.lnk` shortcut for `remote`.
-fn autostart_ps_script(lnk_path: &Path, exe: &Path, remote: &str, letter: char, volname: &str) -> String {
-    let esc = |s: &str| s.replace('\'', "''");
-    let lnk_s = esc(&lnk_path.display().to_string());
-    let exe_s = esc(&exe.display().to_string());
-    let work_s = esc(&exe.parent().unwrap_or_else(|| Path::new(".")).display().to_string());
-    let vol_s = esc(volname);
-    let inner = format!("Start-Sleep -Seconds 5; & '{exe_s}' mount {remote}: {letter}: --vfs-cache-mode writes --volname '{vol_s}'");
-    let arg_s = esc(&format!("-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"{inner}\""));
-    format!(
-        "$ws = New-Object -ComObject WScript.Shell; \
-$sc = $ws.CreateShortcut('{lnk_s}'); \
-$sc.TargetPath = 'powershell.exe'; \
-$sc.Arguments = '{arg_s}'; \
-$sc.WorkingDirectory = '{work_s}'; \
-$sc.WindowStyle = 7; \
-$sc.Save()"
-    )
+/// Strict allowlist for `rclone` remote names (prevents argument/shell injection).
+fn is_valid_remote_name(remote: &str) -> bool {
+    !remote.is_empty()
+        && remote.len() <= 64
+        && remote != "."
+        && remote != ".."
+        && !remote.starts_with('-')
+        && remote.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// Enable or disable silent Windows Startup auto-mount for `remote`.
+/// Strips shell metacharacters, quotes, and control characters from volume labels.
+fn sanitize_volname(volname: &str) -> String {
+    let cleaned: String = volname
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '"' | '\'' | '`' | '$' | ';' | '&' | '|' | '<' | '>' | '(' | ')'))
+        .collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "AeroCloud".to_string()
+    } else {
+        trimmed.chars().take(64).collect()
+    }
+}
+
+/// Builds direct `rclone.exe` arguments for a Windows Startup `.lnk` shortcut without PowerShell.
+/// Returns `None` if `remote` or `letter` fails strict validation.
+fn autostart_rclone_args(remote: &str, letter: char, volname: &str) -> Option<String> {
+    if !is_valid_remote_name(remote) || !letter.is_ascii_alphabetic() {
+        return None;
+    }
+    let clean_vol = sanitize_volname(volname);
+    let drive = letter.to_ascii_uppercase();
+    Some(format!("mount {remote}: {drive}: --vfs-cache-mode writes --volname \"{clean_vol}\""))
+}
+
+/// Legacy test helper kept only to verify C-2 invariants without invoking PowerShell.
+#[cfg(test)]
+fn autostart_ps_script(_lnk_path: &Path, _exe: &Path, remote: &str, letter: char, volname: &str) -> String {
+    autostart_rclone_args(remote, letter, volname).unwrap_or_default()
+}
+
+/// Enable or disable silent Windows Startup auto-mount for `remote` using native COM `.lnk`.
 pub fn set_autostart(remote: String, volname: String, enabled: bool) {
     let Some(lnk_path) = startup_shortcut_path(&remote) else { return };
     if !enabled {
@@ -504,8 +525,6 @@ pub fn set_autostart(remote: String, volname: String, enabled: bool) {
     std::thread::spawn(move || {
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             let used: Vec<char> = ('A'..='Z').filter(|&l| rf_win::drives::letter_present(l)).collect();
             let letter = mounted_rclone_drives()
                 .into_iter()
@@ -513,11 +532,13 @@ pub fn set_autostart(remote: String, volname: String, enabled: bool) {
                 .map(|(l, _)| l)
                 .or_else(|| pick_free_drive_letter(&used))
                 .unwrap_or('G');
-            let ps = autostart_ps_script(&lnk_path, &exe, &remote, letter, &volname);
-            let _ = std::process::Command::new("powershell.exe")
-                .args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", &ps])
-                .creation_flags(CREATE_NO_WINDOW)
-                .output();
+            let Some(args) = autostart_rclone_args(&remote, letter, &volname) else {
+                log::warn!("aerocloud: refused unsafe autostart remote name '{remote}'");
+                return;
+            };
+            if let Err(e) = rf_win::shortcut::create_with_args(&lnk_path, &exe, &args, exe.parent(), 7) {
+                log::warn!("aerocloud: failed to create startup shortcut for {remote}: {e:#}");
+            }
         }
         #[cfg(not(windows))]
         {
@@ -861,7 +882,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "BUG C-2: confirmado en Fase 2; se corrige en Fase 3"]
     fn c2_autostart_must_not_allow_powershell_injection() {
         let script = super::autostart_ps_script(
             Path::new(r"C:\Temp\test.lnk"),
@@ -878,5 +898,16 @@ mod tests {
             !script.contains("$(whoami)"),
             "volname no debe permitir expansion de subexpresion PowerShell $(...) en -Command: {script}"
         );
+    }
+
+    #[test]
+    fn c2_autostart_rclone_args_validates_remote_and_sanitizes_volname() {
+        assert!(super::autostart_rclone_args("gdrive; calc.exe", 'G', "Drive").is_none());
+        assert!(super::autostart_rclone_args("-bad", 'G', "Drive").is_none());
+        assert!(super::autostart_rclone_args("..", 'G', "Drive").is_none());
+        assert!(super::autostart_rclone_args("gdrive", '1', "Drive").is_none());
+        let args = super::autostart_rclone_args("my_drive-1", 'g', "Google Drive $(whoami)").unwrap();
+        assert_eq!(args, "mount my_drive-1: G: --vfs-cache-mode writes --volname \"Google Drive whoami\"");
+        assert!(!args.to_ascii_lowercase().contains("powershell"));
     }
 }
