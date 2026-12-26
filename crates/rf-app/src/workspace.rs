@@ -12625,12 +12625,7 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Rules", "Abre una carpeta local para organizar.".to_string(), window, cx);
                     return;
                 };
-                std::thread::spawn(move || {
-                    let store = crate::rules::load();
-                    let report = crate::rules::run_on_dir(&dir, &store.rules, false);
-                    log::info!("aero rules: matched={} moved={} skipped={}", report.matched, report.moved, report.skipped);
-                });
-                crate::prompt::notice("Aero Rules", "Organizando carpeta en segundo plano…".to_string(), window, cx);
+                crate::rules::prompt_preview_and_run(dir, window, cx);
             }))
             .on_action(cx.listener(|_, _: &BackupProfileToCloud, window, cx| {
                 let remotes = crate::gdrive::list_all_remotes();
@@ -12651,12 +12646,7 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
                     return;
                 };
-                let name = first.name.clone();
-                std::thread::spawn(move || match crate::profile_sync::restore_from_remote(&name) {
-                    Ok(()) => log::info!("aero profile restored from {name}"),
-                    Err(e) => log::warn!("aero profile restore failed: {e}"),
-                });
-                crate::prompt::notice("Aero Profile", format!("Restaurando perfil desde {}…", first.name), window, cx);
+                crate::profile_sync::prompt_restore(first.name, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CompareDualPanes, window, cx| {
                 let tab = &this.tabs[this.active];

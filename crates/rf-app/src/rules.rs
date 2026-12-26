@@ -329,12 +329,22 @@ pub(crate) fn move_no_overwrite(src: &Path, target: &Path) -> std::io::Result<()
     }
 }
 
-/// Plan or execute Aero Rules on the top-level files of `dir`.
-pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
-    let mut report = RunReport::default();
+/// One concrete planned move produced by Aero Rules for preview & undoable execution.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedMove {
+    pub src: PathBuf,
+    pub dst: PathBuf,
+    pub rule_name: String,
+    pub target_folder: String,
+    pub conflict: bool,
+}
+
+/// Plans concrete top-level moves inside `dir` (read-only, skips symlinks/reparse points and unsafe target folders).
+pub fn plan_on_dir(dir: &Path, rules: &[AeroRule]) -> Vec<PlannedMove> {
+    let mut plan = Vec::new();
     let now = SystemTime::now();
     let Ok(entries) = std::fs::read_dir(dir) else {
-        return report;
+        return plan;
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -355,21 +365,156 @@ pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
         let Some(rule) = match_rule(rules, name, age) else {
             continue;
         };
-        report.matched += 1;
-        if dry_run {
+        let Ok(safe_folder) = validate_target_folder(&rule.target_folder) else {
+            continue;
+        };
+        let target_dir = dir.join(&safe_folder);
+        if let Ok(tm) = std::fs::symlink_metadata(&target_dir)
+            && (!tm.is_dir() || is_reparse(&tm))
+        {
             continue;
         }
-        let Ok(target_dir) = ensure_safe_target_dir(dir, &rule.target_folder) else {
+        let dst = target_dir.join(name);
+        let conflict = std::fs::symlink_metadata(&dst).is_ok();
+        plan.push(PlannedMove {
+            src: path,
+            dst,
+            rule_name: rule.name.clone(),
+            target_folder: safe_folder,
+            conflict,
+        });
+    }
+    plan.sort_by(|a, b| a.src.cmp(&b.src));
+    plan
+}
+
+/// Executes non-conflicting entries from `plan` safely and pushes a single undoable move batch.
+pub fn execute_plan(plan: &[PlannedMove]) -> (RunReport, Vec<(PathBuf, PathBuf)>) {
+    let mut report = RunReport {
+        matched: plan.len(),
+        moved: 0,
+        skipped: 0,
+    };
+    let mut moved_pairs = Vec::new();
+    for item in plan {
+        if item.conflict {
+            report.skipped += 1;
+            continue;
+        }
+        let Some(root) = item.src.parent() else {
+            report.skipped += 1;
+            continue;
+        };
+        let Ok(target_dir) = ensure_safe_target_dir(root, &item.target_folder) else {
+            report.skipped += 1;
+            continue;
+        };
+        let Some(name) = item.src.file_name() else {
             report.skipped += 1;
             continue;
         };
         let target = target_dir.join(name);
-        match move_no_overwrite(&path, &target) {
-            Ok(()) => report.moved += 1,
+        match move_no_overwrite(&item.src, &target) {
+            Ok(()) => {
+                report.moved += 1;
+                moved_pairs.push((item.src.clone(), target));
+            }
             Err(_) => report.skipped += 1,
         }
     }
-    report
+    if !moved_pairs.is_empty() {
+        crate::undo::push(crate::undo::UndoOp::Transferred {
+            kind: rf_win::fileops::Transfer::Move,
+            pairs: moved_pairs.clone(),
+        });
+    }
+    (report, moved_pairs)
+}
+
+/// Formats a human-readable before -> after summary for the confirmation dialog.
+pub fn format_plan_preview(plan: &[PlannedMove]) -> String {
+    let movable: Vec<&PlannedMove> = plan.iter().filter(|m| !m.conflict).collect();
+    let conflicts = plan.len().saturating_sub(movable.len());
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "Se moverán {} archivo(s){}:",
+        movable.len(),
+        if conflicts > 0 { format!(" ({conflicts} omitido(s) por conflicto)") } else { String::new() }
+    ));
+    lines.push(String::new());
+    for item in movable.iter().take(15) {
+        let name = item.src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        lines.push(format!("• {name} → {}/{name}", item.target_folder));
+    }
+    if movable.len() > 15 {
+        lines.push(format!("… y {} archivo(s) más.", movable.len() - 15));
+    }
+    lines.join("\n")
+}
+
+/// Computes a preview of Aero Rules on `dir` off the UI thread and asks for confirmation before moving anything.
+pub fn prompt_preview_and_run(dir: PathBuf, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    let handle = window.window_handle();
+    let task = cx.background_executor().spawn(async move {
+        let store = load();
+        plan_on_dir(&dir, &store.rules)
+    });
+    cx.spawn(async move |cx| {
+        let plan = task.await;
+        let _ = handle.update(cx, |_, window, cx| {
+            let movable_count = plan.iter().filter(|m| !m.conflict).count();
+            if plan.is_empty() || movable_count == 0 {
+                let msg = if plan.is_empty() {
+                    "No hay archivos que coincidan con las reglas activas.".to_string()
+                } else {
+                    format!("{} coincidencia(s) omitida(s) porque el destino ya existe.", plan.len())
+                };
+                set_last_preview(msg.clone());
+                crate::prompt::notice("Aero Rules", msg, window, cx);
+                return;
+            }
+            let preview_text = format_plan_preview(&plan);
+            let exec_plan = plan.clone();
+            let h = handle;
+            crate::prompt::show(
+                "Vista previa de Aero Rules",
+                Some(preview_text),
+                None,
+                vec![
+                    crate::prompt::Button::new("Aplicar", crate::prompt::Kind::Primary, move |_, _, cx| {
+                        let p = exec_plan.clone();
+                        let h2 = h;
+                        let run = cx.background_executor().spawn(async move { execute_plan(&p).0 });
+                        cx.spawn(async move |cx| {
+                            let r = run.await;
+                            let summary = format!("Listo: {} movidos, {} omitidos (Ctrl+Z para deshacer).", r.moved, r.skipped);
+                            set_last_preview(summary.clone());
+                            let _ = h2.update(cx, |_, window, cx| {
+                                crate::prompt::notice("Aero Rules", summary, window, cx);
+                            });
+                        })
+                        .detach();
+                        Ok(())
+                    }),
+                    crate::prompt::Button::cancel(),
+                ],
+                window,
+                cx,
+            );
+        });
+    })
+    .detach();
+}
+
+/// Plan or execute Aero Rules on the top-level files of `dir`.
+pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
+    if dry_run {
+        let plan = plan_on_dir(dir, rules);
+        let skipped = plan.iter().filter(|m| m.conflict).count();
+        return RunReport { matched: plan.len(), moved: 0, skipped };
+    }
+    let plan = plan_on_dir(dir, rules);
+    execute_plan(&plan).0
 }
 
 #[cfg(test)]
@@ -391,6 +536,7 @@ mod tests {
 
     #[test]
     fn dry_run_and_execute_move_safely() {
+        let _guard = crate::undo::UNDO_TEST_LOCK.lock();
         let dir = std::env::temp_dir().join(format!("aerofiles-rules-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -560,5 +706,46 @@ mod tests {
             has_backup,
             "load_from_path debe respaldar un aerorules.json corrupto antes de descartarlo"
         );
+    }
+
+    #[test]
+    fn a3_plan_on_dir_lists_concrete_before_after_and_detects_conflicts() {
+        let tmp = TempDir::new("a3-plan");
+        std::fs::write(tmp.root.join("nota.pdf"), b"pdf").unwrap();
+        std::fs::write(tmp.root.join("duplicado.pdf"), b"new").unwrap();
+        std::fs::create_dir_all(tmp.root.join("Documentos")).unwrap();
+        std::fs::write(tmp.root.join("Documentos").join("duplicado.pdf"), b"old").unwrap();
+
+        let store = RuleStore::default();
+        let plan = super::plan_on_dir(&tmp.root, &store.rules);
+        assert_eq!(plan.len(), 2);
+        let dup = plan.iter().find(|m| m.src.file_name().unwrap() == "duplicado.pdf").unwrap();
+        let ok = plan.iter().find(|m| m.src.file_name().unwrap() == "nota.pdf").unwrap();
+        assert!(dup.conflict);
+        assert!(!ok.conflict);
+        let preview = super::format_plan_preview(&plan);
+        assert!(preview.contains("nota.pdf → Documentos/nota.pdf"), "preview: {preview}");
+        assert!(preview.contains("1 omitido(s) por conflicto"), "preview: {preview}");
+    }
+
+    #[test]
+    fn a3_execute_plan_pushes_undo_entry_and_skips_conflicts() {
+        let _guard = crate::undo::UNDO_TEST_LOCK.lock();
+        crate::undo::clear_for_test();
+        let tmp = TempDir::new("a3-undo");
+        std::fs::write(tmp.root.join("nota.pdf"), b"pdf").unwrap();
+        std::fs::write(tmp.root.join("duplicado.pdf"), b"new").unwrap();
+        std::fs::create_dir_all(tmp.root.join("Documentos")).unwrap();
+        std::fs::write(tmp.root.join("Documentos").join("duplicado.pdf"), b"old").unwrap();
+
+        let store = RuleStore::default();
+        let plan = super::plan_on_dir(&tmp.root, &store.rules);
+        let (report, pairs) = super::execute_plan(&plan);
+        assert_eq!((report.matched, report.moved, report.skipped), (2, 1, 1));
+        assert_eq!(pairs.len(), 1);
+        assert_eq!(crate::undo::stack_len_for_test(), 1);
+        assert_eq!(std::fs::read(tmp.root.join("Documentos").join("duplicado.pdf")).unwrap(), b"old");
+        assert!(tmp.root.join("duplicado.pdf").is_file());
+        crate::undo::clear_for_test();
     }
 }
