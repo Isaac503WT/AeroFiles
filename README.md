@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.6.0 — Explorador de archivos para Windows" width="100%">
+  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.7.0 — Explorador de archivos para Windows" width="100%">
 </p>
 
 <h1 align="center">AeroFiles</h1>
@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0"><img src="https://img.shields.io/github/v/release/Isaac503WT/AeroFiles?color=38bdf8&label=Release" alt="Último Release"></a>
-  <a href="https://isaac503wt.github.io/AeroFiles/"><img src="https://img.shields.io/badge/Landing_Page-AeroFiles_v0.6.0-0ea5e9" alt="Landing Page"></a>
+  <a href="https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.7.0"><img src="https://img.shields.io/github/v/release/Isaac503WT/AeroFiles?color=38bdf8&label=Release" alt="Último Release"></a>
+  <a href="https://isaac503wt.github.io/AeroFiles/"><img src="https://img.shields.io/badge/Landing_Page-AeroFiles_v0.7.0-0ea5e9" alt="Landing Page"></a>
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64)-2563eb" alt="Windows x64">
   <img src="https://img.shields.io/badge/Rust-GPUI-f97316" alt="Rust + GPUI">
   <a href="LICENSE"><img src="https://img.shields.io/badge/Licencia-MIT-22c55e" alt="Licencia MIT"></a>
@@ -18,12 +18,13 @@
 
 ---
 
-## Descarga rápida (v0.6.0)
+## Descarga rápida (v0.7.0)
 
-- **Instalador oficial recomendado (`AeroFiles-Setup-x64.exe`):** **[Descargar v0.6.0 Setup](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Setup-x64.exe)** — instalación por usuario (sin pedir admin) con **auto-actualización silenciosa en 1 clic** y selector de canal (*Estable / Beta / Nightly*).
-- **Versión portable (`AeroFiles-Portable-x64.zip`):** **[Descargar v0.6.0 Portable](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Portable-x64.zip)** — carpeta única con marcador `.aerofiles-portable` que guarda todo en `data\`.
-- **Verificación de integridad:** **[SHA256SUMS.txt](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/SHA256SUMS.txt)** · Soporte de manifiestos para **WinGet** (`packaging/winget/`) y **Scoop** (`packaging/scoop/`).
-- **Descargas y página web:** **[isaac503wt.github.io/AeroFiles](https://isaac503wt.github.io/AeroFiles/)** · **[GitHub Releases](https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0)**
+- **Instalador oficial recomendado (`AeroFiles-Setup-x64.exe`):** **[Descargar v0.7.0 Setup](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe)** — instalación por usuario (sin pedir admin) con auto-actualización verificada por firma Ed25519 (a partir de `v0.7.0`) y selector de canal (*Estable / Beta / Nightly*).
+- **Versión portable (`AeroFiles-Portable-x64.zip`):** **[Descargar v0.7.0 Portable](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Portable-x64.zip)** — carpeta única con marcador `.aerofiles-portable` que guarda todo en `data\`.
+- **Verificación de integridad:** **[SHA256SUMS.txt](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/SHA256SUMS.txt)** y **[SHA256SUMS.txt.sig](https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/SHA256SUMS.txt.sig)** · Soporte de manifiestos para **WinGet** (`packaging/winget/`) y **Scoop** (`packaging/scoop/`).
+- **Notas y avisos importantes:** **[docs/releases/v0.7.0.md](docs/releases/v0.7.0.md)** — `v0.7.0` corrige riesgos de pérdida de datos y seguridad, **aún no tiene firma Authenticode**, y si usas una versión anterior se recomienda **instalarla manualmente** verificando `SHA256SUMS.txt` y `SHA256SUMS.txt.sig`.
+- **Descargas y página web:** **[isaac503wt.github.io/AeroFiles](https://isaac503wt.github.io/AeroFiles/)** · **[GitHub Releases](https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.7.0)**
 
 ---
 
@@ -52,6 +53,14 @@
 | <img src="docs/showcase/aerocloud-theme.png" alt="AeroCloud multi-nube con cuota real y Aero Profile" width="100%"> | <img src="docs/showcase/dual-pane.png" alt="Panel doble lado a lado con Ctrl+Shift+D" width="100%"> |
 
 ---
+
+## Novedades en v0.7.0
+
+Consulta las notas completas y los avisos de instalación en **[docs/releases/v0.7.0.md](docs/releases/v0.7.0.md)**.
+
+- **Correcciones contra pérdida de datos y seguridad (`C-1`–`C-4`, `A-1`–`A-5`, `B-1`, `M-1`–`M-5`):** actualizador verificado con firma Ed25519 y anti-downgrade, autostart COM nativo sin PowerShell, protecciones en Aero Drop / Aero Rules / renombrado masivo / *flatten* / borrado mixto, restauración de Aero Profile con lista blanca, respaldo local y selector de remoto, comprobación de conflictos en subidas a AeroCloud y limpieza de `.rfpart`.
+- **Benchmarks reproducibles (`--release`):** nuevo harness `scripts/benchmark.ps1` para `0`, `10,000` y `50,000` archivos.
+- **Aviso:** el instalador aún **no tiene firma Authenticode**; desde versiones anteriores (`v0.3.0`–`v0.6.0` o portable) se recomienda instalar `v0.7.0` manualmente.
 
 ## Novedades en v0.6.0
 
