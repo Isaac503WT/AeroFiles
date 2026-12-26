@@ -28,6 +28,20 @@ static STACK: Mutex<Vec<UndoOp>> = Mutex::new(Vec::new());
 static REDO: Mutex<Vec<UndoOp>> = Mutex::new(Vec::new());
 const MAX: usize = 50;
 
+#[cfg(test)]
+pub(crate) static UNDO_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
+pub(crate) fn clear_for_test() {
+    STACK.lock().clear();
+    REDO.lock().clear();
+}
+
+#[cfg(test)]
+pub(crate) fn stack_len_for_test() -> usize {
+    STACK.lock().len()
+}
+
 /// Records a new user operation (a new operation drops whatever could be redone).
 pub fn push(op: UndoOp) {
     REDO.lock().clear();

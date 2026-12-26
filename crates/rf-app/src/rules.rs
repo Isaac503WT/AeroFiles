@@ -356,4 +356,105 @@ mod tests {
         let third = super::load();
         assert!(!Arc::ptr_eq(&first, &third), "invalidation must force fresh load");
     }
+
+    struct TempDir {
+        root: std::path::PathBuf,
+        junctions: Vec<std::path::PathBuf>,
+    }
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let root = std::env::temp_dir().join(format!("aerofiles-rules-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&root);
+            std::fs::create_dir_all(&root).unwrap();
+            Self { root, junctions: Vec::new() }
+        }
+        fn make_junction(&mut self, link: std::path::PathBuf, target: &std::path::Path) {
+            let st = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&link)
+                .arg(target)
+                .output()
+                .expect("run mklink /J");
+            assert!(st.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&st.stderr));
+            self.junctions.push(link);
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            for j in self.junctions.drain(..) {
+                let _ = std::fs::remove_dir(&j);
+            }
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    #[test]
+    #[ignore = "BUG C-4: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c4_run_on_dir_blocks_path_traversal_target_folder() {
+        let tmp = TempDir::new("c4-traversal");
+        let watched = tmp.root.join("watched");
+        let outside = tmp.root.join("outside");
+        std::fs::create_dir_all(&watched).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(watched.join("secret.pdf"), b"secret").unwrap();
+
+        let rules = vec![super::AeroRule {
+            name: "Escape".to_string(),
+            enabled: true,
+            extensions: vec!["pdf".to_string()],
+            target_folder: "../outside".to_string(),
+            min_age_days: 0,
+        }];
+        let _ = run_on_dir(&watched, &rules, false);
+        assert!(
+            !outside.join("secret.pdf").exists(),
+            "run_on_dir no debe permitir path traversal fuera de la carpeta vigilada"
+        );
+        assert!(watched.join("secret.pdf").exists());
+    }
+
+    #[test]
+    #[ignore = "BUG C-4: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c4_run_on_dir_blocks_absolute_target_folder() {
+        let tmp = TempDir::new("c4-abs");
+        let watched = tmp.root.join("watched");
+        let abs_escape = tmp.root.join("abs_escape");
+        std::fs::create_dir_all(&watched).unwrap();
+        std::fs::create_dir_all(&abs_escape).unwrap();
+        std::fs::write(watched.join("secret.pdf"), b"secret").unwrap();
+
+        let rules = vec![super::AeroRule {
+            name: "AbsEscape".to_string(),
+            enabled: true,
+            extensions: vec!["pdf".to_string()],
+            target_folder: abs_escape.to_string_lossy().into_owned(),
+            min_age_days: 0,
+        }];
+        let _ = run_on_dir(&watched, &rules, false);
+        assert!(
+            !abs_escape.join("secret.pdf").exists(),
+            "run_on_dir no debe permitir target_folder absoluto"
+        );
+    }
+
+    #[test]
+    #[ignore = "BUG C-4: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c4_run_on_dir_refuses_junction_target_folder() {
+        let mut tmp = TempDir::new("c4-junction");
+        let watched = tmp.root.join("watched");
+        let outside = tmp.root.join("outside");
+        std::fs::create_dir_all(&watched).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(watched.join("secret.pdf"), b"secret").unwrap();
+        tmp.make_junction(watched.join("Documentos"), &outside);
+
+        let store = RuleStore::default();
+        let _ = run_on_dir(&watched, &store.rules, false);
+        assert!(
+            !outside.join("secret.pdf").exists(),
+            "run_on_dir no debe mover archivos a traves de una junction"
+        );
+    }
 }

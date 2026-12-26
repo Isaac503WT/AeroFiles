@@ -451,4 +451,64 @@ mod tests {
         assert_eq!(snapshot(), (false, Vec::<PathBuf>::new()));
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("aerofiles-drop-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    #[ignore = "BUG C-3: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c3_copy_all_to_must_not_overwrite_existing_file() {
+        let tmp = TempDir::new("c3-copy");
+        let src = tmp.0.join("src");
+        let dst = tmp.0.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let src_file = src.join("doc.txt");
+        let dst_file = dst.join("doc.txt");
+        std::fs::write(&src_file, b"nuevo").unwrap();
+        std::fs::write(&dst_file, b"importante").unwrap();
+
+        let _ = copy_all_to(&[src_file], &dst);
+        assert_eq!(
+            std::fs::read(&dst_file).unwrap(),
+            b"importante",
+            "copy_all_to no debe sobrescribir un archivo existente sin confirmar"
+        );
+    }
+
+    #[test]
+    #[ignore = "BUG C-3: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c3_move_all_to_must_not_overwrite_existing_file() {
+        let tmp = TempDir::new("c3-move");
+        let src = tmp.0.join("src");
+        let dst = tmp.0.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let src_file = src.join("doc.txt");
+        let dst_file = dst.join("doc.txt");
+        std::fs::write(&src_file, b"nuevo").unwrap();
+        std::fs::write(&dst_file, b"importante").unwrap();
+
+        let _ = move_all_to(&[src_file.clone()], &dst);
+        assert_eq!(
+            std::fs::read(&dst_file).unwrap(),
+            b"importante",
+            "move_all_to no debe sobrescribir un archivo existente sin confirmar"
+        );
+        assert!(src_file.exists(), "move_all_to debe preservar el archivo origen ante colision");
+    }
 }

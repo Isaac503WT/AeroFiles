@@ -940,8 +940,7 @@ impl FolderView {
         // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
         // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
         // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
-        let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
-        let permanent = permanent || device || rf_win::localized::is_network(&paths[0]) || !cx.global::<crate::settings::Settings>().delete_to_bin;
+        let (device, permanent) = delete_batch_is_permanent(&paths, permanent, cx.global::<crate::settings::Settings>().delete_to_bin);
         let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
             DeletePref::Always => true,
             // Explorer's way: a permanent delete is asked, and one to the Recycle Bin too when the bin's "Display delete confirmation
@@ -2388,6 +2387,13 @@ pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mu
     }).detach();
 }
 
+/// Determines `(has_device_named, is_permanent)` for a delete batch.
+fn delete_batch_is_permanent(paths: &[PathBuf], force_permanent: bool, delete_to_bin: bool) -> (bool, bool) {
+    let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
+    let permanent = force_permanent || device || rf_win::localized::is_network(&paths[0]) || !delete_to_bin;
+    (device, permanent)
+}
+
 /// The extension (with its dot) that a list hides for `e` under `ext`, preserving its original casing for rename commit.
 fn hidden_ext_for(e: &rf_core::Entry, ext: crate::folder_view::ExtDisplay) -> Option<String> {
     (!e.is_dir() && ext.hides(&e.ext)).then(|| e.name[e.stem_len()..].to_string())
@@ -2421,5 +2427,40 @@ mod hidden_ext_tests {
         assert_eq!(hidden_ext_for(&dir("dir.lnk"), no_links), None);
         assert_eq!(hidden_ext_for(&file(".lnk"), no_links), None);
         assert_eq!(hidden_ext_for(&file("report.pdf"), none).as_deref(), Some(".pdf"));
+    }
+}
+
+#[cfg(test)]
+mod delete_batch_tests {
+    use std::path::PathBuf;
+
+    use super::delete_batch_is_permanent;
+
+    #[test]
+    #[ignore = "BUG B-1: confirmado en Fase 2; se corrige en Fase 3"]
+    fn b1_mixed_network_first_must_not_force_local_files_permanent() {
+        let paths = vec![
+            PathBuf::from(r"\\server\share\a.txt"),
+            PathBuf::from(r"C:\Temp\local.txt"),
+        ];
+        let (_device, permanent) = delete_batch_is_permanent(&paths, false, true);
+        assert!(
+            !permanent,
+            "un elemento de red en [0] no debe convertir un archivo local del mismo lote en borrado permanente"
+        );
+    }
+
+    #[test]
+    #[ignore = "BUG B-1: confirmado en Fase 2; se corrige en Fase 3"]
+    fn b1_mixed_local_first_must_detect_network_item_cannot_recycle() {
+        let paths = vec![
+            PathBuf::from(r"C:\Temp\local.txt"),
+            PathBuf::from(r"\\server\share\a.txt"),
+        ];
+        let (_device, permanent) = delete_batch_is_permanent(&paths, false, true);
+        assert!(
+            permanent,
+            "un lote con archivo de red en [1] debe detectar que ese elemento no puede ir a la papelera"
+        );
     }
 }

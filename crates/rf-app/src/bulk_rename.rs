@@ -191,13 +191,7 @@ impl BulkRename {
 
     fn recompute(&mut self, cx: &mut Context<Self>) {
         let spec = self.spec(cx);
-        let mut results = rename::compute(&self.items, &spec);
-        for &idx in &self.excluded {
-            if let (Some(slot), Some(name)) = (results.get_mut(idx), self.names.get(idx)) {
-                *slot = Ok(name.clone());
-            }
-        }
-        self.results = results;
+        self.results = compute_with_exclusions(&self.items, &self.names, &spec, &self.excluded);
         cx.notify();
     }
 
@@ -240,6 +234,22 @@ impl BulkRename {
         }));
         cx.notify();
     }
+}
+
+/// Computes preview results and resets excluded rows to their original names.
+fn compute_with_exclusions(
+    items: &[RenameItem],
+    names: &[String],
+    spec: &RenameSpec,
+    excluded: &HashSet<usize>,
+) -> Vec<Result<String, RenameError>> {
+    let mut results = rename::compute(items, spec);
+    for &idx in excluded {
+        if let (Some(slot), Some(name)) = (results.get_mut(idx), names.get(idx)) {
+            *slot = Ok(name.clone());
+        }
+    }
+    results
 }
 
 /// Executes the swap-safe plan; returns one message per failure.
@@ -735,5 +745,63 @@ mod tests {
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"alpha");
         assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"beta");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "BUG A-4: confirmado en Fase 2; se corrige en Fase 3"]
+    fn a4_bulk_rename_55_files_must_push_single_atomic_undo_entry() {
+        let _guard = crate::undo::UNDO_TEST_LOCK.lock();
+        crate::undo::clear_for_test();
+        let dir = std::env::temp_dir().join(format!("rf-bulkrename-a4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pairs = Vec::with_capacity(55);
+        for i in 0..55 {
+            let old = format!("f{i:02}.txt");
+            let new = format!("g{i:02}.txt");
+            std::fs::write(dir.join(&old), b"x").unwrap();
+            pairs.push((old, new));
+        }
+        let errs = run_plan(&dir, &pairs);
+        let undo_entries = crate::undo::stack_len_for_test();
+        crate::undo::clear_for_test();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+        assert_eq!(
+            undo_entries, 1,
+            "un renombrado masivo de 55 archivos debe registrarse como 1 sola entrada atomica de undo (actualmente {undo_entries})"
+        );
+    }
+
+    #[test]
+    #[ignore = "BUG A-4: confirmado en Fase 2; se corrige en Fase 3"]
+    fn a4_excluded_row_collision_must_be_detected() {
+        use std::collections::HashSet;
+        use rf_core::rename::{Mode, RenameItem, RenameSpec};
+
+        // FindReplace "fo" -> "f":
+        //   "foo.txt"  -> "fo.txt"
+        //   "fooo.txt" -> "foo.txt"
+        // When both are included, rename::compute sees 0 conflicts.
+        // When row 0 ("foo.txt") is excluded, row 1 ("fooo.txt" -> "foo.txt") collides with kept "foo.txt".
+        let items = vec![
+            RenameItem::new("foo.txt", false, 0),
+            RenameItem::new("fooo.txt", false, 0),
+        ];
+        let names = vec!["foo.txt".to_string(), "fooo.txt".to_string()];
+        let spec = RenameSpec::new(Mode::FindReplace {
+            find: "fo".to_string(),
+            replace: "f".to_string(),
+            case_insensitive: true,
+            regex: false,
+        });
+        let mut excluded = HashSet::new();
+        excluded.insert(0usize);
+        let res = super::compute_with_exclusions(&items, &names, &spec, &excluded);
+        assert!(
+            res[1].is_err(),
+            "al excluir foo.txt, fooo.txt -> foo.txt debe marcarse como conflicto (resultado actual: {:?})",
+            res[1]
+        );
     }
 }
