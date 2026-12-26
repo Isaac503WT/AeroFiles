@@ -242,9 +242,40 @@ static PORTABLE_RELEASE_URL: Mutex<Option<String>> = Mutex::new(None);
 /// Tag associated with `PORTABLE_RELEASE_URL` (shown while downloading the Setup installer).
 static PORTABLE_RELEASE_TAG: Mutex<Option<String>> = Mutex::new(None);
 /// Ed25519 public key (32 bytes, 64 hex chars) used to verify `SHA256SUMS.txt.sig`.
-/// Left unset (`None`) until the maintainer supplies the public key generated locally on their PC.
-/// Fail-closed: if unset, silent installer download/execution is refused.
-pub const UPDATE_SIGNING_PUBLIC_KEY_HEX: Option<&str> = None;
+/// Only the PUBLIC key lives in the repository; the private key stays encrypted offline on the maintainer's PC.
+pub const UPDATE_SIGNING_PUBLIC_KEY_HEX: Option<&str> =
+    Some("c2d569f844e5679a550d7f0dcf8357ab69a544594c2794d578d62faf0eb6d78f");
+
+const fn is_valid_hex_32_const(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let hex = (c >= b'0' && c <= b'9') || (c >= b'a' && c <= b'f') || (c >= b'A' && c <= b'F');
+        if !hex {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(not(debug_assertions))]
+const _: () = {
+    match UPDATE_SIGNING_PUBLIC_KEY_HEX {
+        Some(hex) if is_valid_hex_32_const(hex) => {}
+        _ => panic!("Release build requires a valid 64-hex Ed25519 UPDATE_SIGNING_PUBLIC_KEY_HEX"),
+    }
+};
+
+/// Resolves and validates the Ed25519 public key hex; fails closed if unset or malformed.
+pub fn resolve_signing_pubkey(opt: Option<&str>) -> Result<[u8; 32], String> {
+    let hex = opt.ok_or_else(|| "Actualización automática bloqueada: aún no hay clave pública Ed25519 configurada.".to_string())?;
+    parse_hex_32(hex).ok_or_else(|| "Actualización automática bloqueada: clave pública Ed25519 inválida.".to_string())
+}
 
 /// Local path and verified SHA-256 hex of a downloaded `AeroFiles-Setup-x64.exe` waiting to be applied on restart.
 static PENDING_SETUP_EXE: Mutex<Option<(std::path::PathBuf, String)>> = Mutex::new(None);
@@ -647,13 +678,12 @@ fn download_setup_installer(tag: &str, url: &str) {
         set(State::Failed("URL de descarga no autorizada (solo se permite el repositorio oficial).".to_string()));
         return;
     }
-    let Some(pubkey_hex) = UPDATE_SIGNING_PUBLIC_KEY_HEX else {
-        set(State::Failed("Actualización automática bloqueada: aún no hay clave pública Ed25519 configurada.".to_string()));
-        return;
-    };
-    let Some(pubkey_bytes) = parse_hex_32(pubkey_hex) else {
-        set(State::Failed("Actualización automática bloqueada: clave pública Ed25519 inválida.".to_string()));
-        return;
+    let pubkey_bytes = match resolve_signing_pubkey(UPDATE_SIGNING_PUBLIC_KEY_HEX) {
+        Ok(k) => k,
+        Err(e) => {
+            set(State::Failed(e));
+            return;
+        }
     };
     let upd_dir = match updates_dir() {
         Ok(d) => d,
@@ -1966,8 +1996,10 @@ mod waiting_tests {
             is_trusted_initial_release_url, sha256_file, verify_update_payload,
         };
 
-        // Fail-closed default until the maintainer configures their public key.
-        assert!(UPDATE_SIGNING_PUBLIC_KEY_HEX.is_none());
+        // Configured public key is valid; missing key fails closed.
+        assert!(super::resolve_signing_pubkey(UPDATE_SIGNING_PUBLIC_KEY_HEX).is_ok());
+        assert!(super::resolve_signing_pubkey(None).is_err());
+        assert!(super::resolve_signing_pubkey(Some("not-hex")).is_err());
 
         // URL & redirect allowlist checks.
         assert!(is_trusted_initial_release_url(
