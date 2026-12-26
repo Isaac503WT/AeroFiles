@@ -473,6 +473,26 @@ pub fn mount_args(remote: &str, letter: char, volname: &str) -> Vec<String> {
     ]
 }
 
+/// Builds the PowerShell script that creates the Windows Startup `.lnk` shortcut for `remote`.
+fn autostart_ps_script(lnk_path: &Path, exe: &Path, remote: &str, letter: char, volname: &str) -> String {
+    let esc = |s: &str| s.replace('\'', "''");
+    let lnk_s = esc(&lnk_path.display().to_string());
+    let exe_s = esc(&exe.display().to_string());
+    let work_s = esc(&exe.parent().unwrap_or_else(|| Path::new(".")).display().to_string());
+    let vol_s = esc(volname);
+    let inner = format!("Start-Sleep -Seconds 5; & '{exe_s}' mount {remote}: {letter}: --vfs-cache-mode writes --volname '{vol_s}'");
+    let arg_s = esc(&format!("-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"{inner}\""));
+    format!(
+        "$ws = New-Object -ComObject WScript.Shell; \
+$sc = $ws.CreateShortcut('{lnk_s}'); \
+$sc.TargetPath = 'powershell.exe'; \
+$sc.Arguments = '{arg_s}'; \
+$sc.WorkingDirectory = '{work_s}'; \
+$sc.WindowStyle = 7; \
+$sc.Save()"
+    )
+}
+
 /// Enable or disable silent Windows Startup auto-mount for `remote`.
 pub fn set_autostart(remote: String, volname: String, enabled: bool) {
     let Some(lnk_path) = startup_shortcut_path(&remote) else { return };
@@ -493,22 +513,7 @@ pub fn set_autostart(remote: String, volname: String, enabled: bool) {
                 .map(|(l, _)| l)
                 .or_else(|| pick_free_drive_letter(&used))
                 .unwrap_or('G');
-            let esc = |s: &str| s.replace('\'', "''");
-            let lnk_s = esc(&lnk_path.display().to_string());
-            let exe_s = esc(&exe.display().to_string());
-            let work_s = esc(&exe.parent().unwrap_or_else(|| Path::new(".")).display().to_string());
-            let vol_s = esc(&volname);
-            let inner = format!("Start-Sleep -Seconds 5; & '{exe_s}' mount {remote}: {letter}: --vfs-cache-mode writes --volname '{vol_s}'");
-            let arg_s = esc(&format!("-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -Command \"{inner}\""));
-            let ps = format!(
-                "$ws = New-Object -ComObject WScript.Shell; \
-$sc = $ws.CreateShortcut('{lnk_s}'); \
-$sc.TargetPath = 'powershell.exe'; \
-$sc.Arguments = '{arg_s}'; \
-$sc.WorkingDirectory = '{work_s}'; \
-$sc.WindowStyle = 7; \
-$sc.Save()"
-            );
+            let ps = autostart_ps_script(&lnk_path, &exe, &remote, letter, &volname);
             let _ = std::process::Command::new("powershell.exe")
                 .args(["-NoProfile", "-WindowStyle", "Hidden", "-ExecutionPolicy", "Bypass", "-Command", &ps])
                 .creation_flags(CREATE_NO_WINDOW)
@@ -853,5 +858,25 @@ mod tests {
         assert!(!is_gdrive_entry("OneDrive", Path::new(r"C:\Users\u\OneDrive")));
         let img = logo_image(32).expect("Google Drive SVG should render");
         assert_eq!(img.size(0).height.0, 32);
+    }
+
+    #[test]
+    #[ignore = "BUG C-2: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c2_autostart_must_not_allow_powershell_injection() {
+        let script = super::autostart_ps_script(
+            Path::new(r"C:\Temp\test.lnk"),
+            Path::new(r"C:\Tools\rclone.exe"),
+            "gdrive; calc.exe",
+            'G',
+            "$(whoami)",
+        );
+        assert!(
+            !script.contains("mount gdrive; calc.exe:"),
+            "remote no debe interpolarse sin sanitizacion en -Command: {script}"
+        );
+        assert!(
+            !script.contains("$(whoami)"),
+            "volname no debe permitir expansion de subexpresion PowerShell $(...) en -Command: {script}"
+        );
     }
 }

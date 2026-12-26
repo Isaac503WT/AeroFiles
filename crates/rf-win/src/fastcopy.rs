@@ -2331,4 +2331,23 @@ mod tests {
         assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &a[..99], step: 13 }, &mut ba, &mut bb).unwrap());
         assert!(!same_readers(&mut ShortReader { data: &a[..99], step: 7 }, &mut ShortReader { data: &a, step: 13 }, &mut ba, &mut bb).unwrap());
     }
+
+    #[test]
+    fn disk_full_simulated_cancels_before_writing() {
+        // Cancel immediately when simulated disk reports insufficient space.
+        assert!(!settle_room(|| Some(1024), |free| {
+            assert_eq!(free, 1024);
+            NoRoom::Cancel
+        }));
+        // Retry succeeds once simulated free space becomes sufficient.
+        let checks = AtomicUsize::new(0);
+        assert!(settle_room(
+            || {
+                let n = checks.fetch_add(1, Ordering::Relaxed);
+                if n == 0 { Some(512) } else { None }
+            },
+            |_| NoRoom::Retry
+        ));
+        assert_eq!(checks.load(Ordering::Relaxed), 2);
+    }
 }

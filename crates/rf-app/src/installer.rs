@@ -1558,4 +1558,44 @@ mod waiting_tests {
         assert!(newer_than_waiting("v1.1.6", "1.1.5-local.4"));
         assert!(!newer_than_waiting("1.1.5-local.3", "1.1.5-local.4"));
     }
+
+    #[test]
+    #[ignore = "BUG C-1: confirmado en Fase 2; se corrige en Fase 3"]
+    fn c1_rejects_untrusted_download_url_from_release_json() {
+        let evil = r#"{
+            "tag_name": "v9.9.9",
+            "draft": false,
+            "assets": [{
+                "name": "AeroFiles-Setup-x64.exe",
+                "browser_download_url": "https://evil.example/AeroFiles-Setup-x64.exe"
+            }]
+        }"#;
+        assert!(
+            super::parse_latest_github_release_for(evil, true).is_none(),
+            "el actualizador debe rechazar URLs de descarga que no pertenezcan al repo oficial de GitHub"
+        );
+        let http_downgrade = r#"{
+            "tag_name": "v9.9.9",
+            "draft": false,
+            "assets": [{
+                "name": "AeroFiles-Setup-x64.exe",
+                "browser_download_url": "http://github.com/Isaac503WT/AeroFiles/releases/download/v9.9.9/AeroFiles-Setup-x64.exe"
+            }]
+        }"#;
+        assert!(
+            super::parse_latest_github_release_for(http_downgrade, true).is_none(),
+            "el actualizador debe rechazar URLs HTTP sin TLS"
+        );
+    }
+
+    /// Contract specification for Phase 3 (Adjustment #1):
+    /// - Offline Ed25519 signature over manifest containing version + filename + SHA-256 (private key stays local on owner's PC).
+    /// - Rejects equal or older versions (anti-downgrade).
+    /// - Allows initial URL only on `https://github.com/Isaac503WT/AeroFiles/releases/download/...` and HTTPS redirects only to official GitHub download hosts.
+    /// - On any failure, deletes partial download and executes nothing.
+    #[test]
+    #[ignore = "BUG C-1: se implementa verificacion Ed25519 + anti-downgrade + redirecciones HTTPS en Fase 3"]
+    fn c1_signed_update_policy_ed25519_antidowngrade_and_github_redirects() {
+        panic!("Pendiente de implementacion en Fase 3: verificacion Ed25519 + SHA-256 + anti-downgrade + hosts de redireccion GitHub");
+    }
 }

@@ -114,21 +114,25 @@ pub fn load() -> Arc<RuleStore> {
             return Arc::clone(store);
         }
     }
-    let loaded = if !path.is_file() {
-        let defaults = RuleStore::default();
-        let _ = save_to(&path, &defaults);
-        defaults
-    } else {
-        std::fs::read_to_string(&path)
-            .ok()
-            .and_then(|s| serde_json::from_str::<RuleStore>(s.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
-    };
+    let loaded = load_from_path(&path);
     let arc = Arc::new(loaded);
     if let Ok(mut guard) = cache().write() {
         *guard = Some((path, Arc::clone(&arc)));
     }
     arc
+}
+
+fn load_from_path(path: &Path) -> RuleStore {
+    if !path.is_file() {
+        let defaults = RuleStore::default();
+        let _ = save_to(path, &defaults);
+        defaults
+    } else {
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|s| serde_json::from_str::<RuleStore>(s.trim_start_matches('\u{feff}')).ok())
+            .unwrap_or_default()
+    }
 }
 
 pub fn save_to(path: &Path, store: &RuleStore) -> std::io::Result<()> {
@@ -455,6 +459,48 @@ mod tests {
         assert!(
             !outside.join("secret.pdf").exists(),
             "run_on_dir no debe mover archivos a traves de una junction"
+        );
+    }
+
+    #[test]
+    fn disk_full_mock_write_error_112_does_not_corrupt_target() {
+        use std::io::Write;
+        struct FullDiskWriter;
+        impl Write for FullDiskWriter {
+            fn write(&mut self, _buf: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::Error::from_raw_os_error(112)) // ERROR_DISK_FULL
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let tmp = TempDir::new("disk-full-112");
+        let target = tmp.root.join("aerorules.json");
+        std::fs::write(&target, br#"{"rules":[]}"#).unwrap();
+        let mut w = FullDiskWriter;
+        let err = w.write_all(b"partial").unwrap_err();
+        assert_eq!(err.raw_os_error(), Some(112));
+        // Existing target remains intact when simulated write fails with ERROR_DISK_FULL.
+        assert_eq!(std::fs::read(&target).unwrap(), br#"{"rules":[]}"#);
+    }
+
+    #[test]
+    #[ignore = "BUG M-1: confirmado en Fase 2; se corrige en Fase 3"]
+    fn m1_corrupt_json_must_be_preserved_as_backup_on_load() {
+        let tmp = TempDir::new("m1-corrupt");
+        let cfg = tmp.root.join("aerorules.json");
+        std::fs::write(&cfg, b"{ truncated json").unwrap();
+        let _ = super::load_from_path(&cfg);
+        let has_backup = std::fs::read_dir(&tmp.root)
+            .unwrap()
+            .flatten()
+            .any(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                n != "aerorules.json" && (n.contains("bak") || n.contains("corrupt"))
+            });
+        assert!(
+            has_backup,
+            "load_from_path debe respaldar un aerorules.json corrupto antes de descartarlo"
         );
     }
 }

@@ -2463,4 +2463,44 @@ mod delete_batch_tests {
             "un lote con archivo de red en [1] debe detectar que ese elemento no puede ir a la papelera"
         );
     }
+
+    #[test]
+    #[ignore = "BUG A-5: confirmado en Fase 2; se corrige en Fase 3"]
+    fn a5_flatten_must_not_move_directory_junction() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        use super::{Flattened, flatten};
+
+        let base = std::env::temp_dir().join(format!("aerofiles-a5-flatten-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let root = base.join("root");
+        let sub = root.join("sub");
+        let outside = base.join("outside");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep.txt"), b"outside").unwrap();
+
+        let link = sub.join("jlink");
+        let st = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(&link)
+            .arg(&outside)
+            .output()
+            .expect("mklink /J");
+        assert!(st.status.success(), "mklink /J failed: {}", String::from_utf8_lossy(&st.stderr));
+
+        let tracker = rf_win::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false)));
+        let mut rec = Flattened::default();
+        let _ = flatten(&root, &tracker, &mut rec);
+        let moved_junction = root.join("jlink").exists() || std::fs::symlink_metadata(root.join("jlink")).is_ok();
+
+        // Clean up junction regardless of where it ended up before remove_dir_all.
+        let _ = std::fs::remove_dir(root.join("jlink"));
+        let _ = std::fs::remove_dir(&link);
+        let keep_ok = std::fs::read(outside.join("keep.txt")).ok().as_deref() == Some(b"outside".as_slice());
+        let _ = std::fs::remove_dir_all(&base);
+
+        assert!(keep_ok, "el contenido del destino de la junction debe permanecer intacto");
+        assert!(!moved_junction, "flatten no debe mover una junction de carpeta como si fuera un archivo");
+    }
 }

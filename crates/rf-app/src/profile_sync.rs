@@ -143,4 +143,16 @@ mod tests {
         assert_eq!(found.len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    #[ignore = "BUG A-1: confirmado en Fase 2; se corrige en Fase 3"]
+    fn a1_restore_args_must_whitelist_only_profile_files() {
+        let args = restore_args("gdrive", Path::new(r"C:\cfg"));
+        let has_include = args.iter().any(|a| a == "--include");
+        let has_exclude_all = args.windows(2).any(|w| w[0] == "--exclude" && w[1] == "*");
+        assert!(
+            has_include && has_exclude_all,
+            "restore_args debe restringir la descarga a PROFILE_FILES (args actuales: {args:?})"
+        );
+    }
 }

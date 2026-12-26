@@ -506,4 +506,40 @@ mod tests {
         assert!(dir.join("inner").join("f1999.txt").is_file(), "restored by Windows");
         std::fs::remove_dir_all(&dir).unwrap();
     }
+
+    /// Simulated Recycle Bin round-trip inside `%TEMP%`: NEVER touches `C:\$Recycle.Bin`.
+    #[test]
+    fn simulated_recycle_bin_round_trip_without_real_bin() {
+        let base = std::env::temp_dir().join(format!("aerofiles-fakebin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let work = base.join("work");
+        let fake_bin = base.join("fake_bin");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::create_dir_all(&fake_bin).unwrap();
+
+        let src = work.join("sample.txt");
+        let payload = b"hola papelera simulada";
+        std::fs::write(&src, payload).unwrap();
+        let original = src.to_string_lossy().into_owned();
+        let deleted = 0x01DB_0000_0000_1234u64;
+        let mut seed = 42u64;
+
+        let done = recycle_one(&src, &original, payload.len() as u64, deleted, &fake_bin, &mut seed)
+            .expect("simulated recycle_one should succeed");
+        assert!(!src.exists(), "source should be moved out of work dir");
+        assert!(done.path.starts_with(&fake_bin));
+        assert_eq!(std::fs::read(&done.path).unwrap(), payload);
+
+        let r_name = done.path.file_name().unwrap().to_string_lossy();
+        assert!(r_name.starts_with("$R") && r_name.ends_with(".txt"));
+        let i_path = fake_bin.join(format!("$I{}", &r_name[2..]));
+        assert!(i_path.is_file(), "$I metadata file must exist in fake bin");
+        let meta_bytes = std::fs::read(&i_path).unwrap();
+        assert_eq!(meta_bytes, info_bytes(payload.len() as u64, deleted, &original));
+
+        // Restore from fake bin without overwriting anything.
+        crate::fileops::rename_no_replace(&done.path, &src).unwrap();
+        assert_eq!(std::fs::read(&src).unwrap(), payload);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
