@@ -13,7 +13,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
 /// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
-pub const AEROFILES_VERSION: &str = "0.6.0";
+pub const AEROFILES_VERSION: &str = "0.7.0";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -199,6 +199,16 @@ fn any_important(releases: &[(String, String)], current: &str, target: &str) -> 
 /// The waiting version whose release notes were already read by [`learn_importance`].
 static IMPORTANCE_LEARNED: Mutex<Option<String>> = Mutex::new(None);
 
+/// Shared HTTPS agent using the Windows platform certificate verifier for GitHub API calls.
+fn github_api_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .build()
+        .into()
+}
+
 /// Reads the latest releases' notes from GitHub and remembers whether the update to `target` is an important one. One request, only
 /// when an update was downloaded; on any failure the update is an ordinary one. Blocking. The same waiting version is asked about
 /// once. Every check used to spend one more GitHub call on notes it had already read (issue 3701).
@@ -206,7 +216,7 @@ fn learn_importance(target: &str) {
     if IMPORTANCE_LEARNED.lock().unwrap_or_else(|p| p.into_inner()).as_deref() == Some(target) {
         return;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).http_status_as_error(false).build().into();
+    let agent = github_api_agent(Duration::from_secs(8));
     let api = REPO.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
     let answer = agent
         .get(api)
@@ -241,8 +251,45 @@ static AVAILABLE: Mutex<Option<UpdateInfo>> = Mutex::new(None);
 static PORTABLE_RELEASE_URL: Mutex<Option<String>> = Mutex::new(None);
 /// Tag associated with `PORTABLE_RELEASE_URL` (shown while downloading the Setup installer).
 static PORTABLE_RELEASE_TAG: Mutex<Option<String>> = Mutex::new(None);
-/// Local path of a downloaded `AeroFiles-Setup-x64.exe` waiting to be applied on restart.
-static PENDING_SETUP_EXE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// Ed25519 public key (32 bytes, 64 hex chars) used to verify `SHA256SUMS.txt.sig`.
+/// Only the PUBLIC key lives in the repository; the private key stays encrypted offline on the maintainer's PC.
+pub const UPDATE_SIGNING_PUBLIC_KEY_HEX: Option<&str> =
+    Some("c2d569f844e5679a550d7f0dcf8357ab69a544594c2794d578d62faf0eb6d78f");
+
+#[cfg(not(debug_assertions))]
+const fn is_valid_hex_32_const(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        let hex = (c >= b'0' && c <= b'9') || (c >= b'a' && c <= b'f') || (c >= b'A' && c <= b'F');
+        if !hex {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+#[cfg(not(debug_assertions))]
+const _: () = {
+    match UPDATE_SIGNING_PUBLIC_KEY_HEX {
+        Some(hex) if is_valid_hex_32_const(hex) => {}
+        _ => panic!("Release build requires a valid 64-hex Ed25519 UPDATE_SIGNING_PUBLIC_KEY_HEX"),
+    }
+};
+
+/// Resolves and validates the Ed25519 public key hex; fails closed if unset or malformed.
+pub fn resolve_signing_pubkey(opt: Option<&str>) -> Result<[u8; 32], String> {
+    let hex = opt.ok_or_else(|| "Actualización automática bloqueada: aún no hay clave pública Ed25519 configurada.".to_string())?;
+    parse_hex_32(hex).ok_or_else(|| "Actualización automática bloqueada: clave pública Ed25519 inválida.".to_string())
+}
+
+/// Local path and verified SHA-256 hex of a downloaded `AeroFiles-Setup-x64.exe` waiting to be applied on restart.
+static PENDING_SETUP_EXE: Mutex<Option<(std::path::PathBuf, String)>> = Mutex::new(None);
 /// Cached ETag keyed by `(channel_id, prefer_setup)` to avoid hitting GitHub's anonymous rate limit.
 static LAST_RELEASES_ETAG: Mutex<Option<(u8, bool, String)>> = Mutex::new(None);
 
@@ -257,29 +304,319 @@ pub fn clear_pending_update() {
     }
 }
 
-fn pick_asset_url(val: &serde_json::Value, prefer_setup: bool) -> String {
-    let find_ext = |ext: &str| {
-        val.get("assets")
-            .and_then(|v| v.as_array())
-            .and_then(|assets| {
-                assets.iter().find_map(|a| {
-                    let name = a.get("name")?.as_str()?;
-                    if name.to_ascii_lowercase().ends_with(ext) {
-                        a.get("browser_download_url")?.as_str().map(str::to_string)
-                    } else {
-                        None
-                    }
-                })
+/// Parses an HTTPS URL into `(lowercase_host, path)` rejecting non-HTTPS, userinfo (`@`),
+/// non-443 ports, fragments, or `..` path traversal segments.
+fn parse_strict_https_url(url: &str) -> Option<(String, &str)> {
+    let trimmed = url.trim();
+    if trimmed.contains(['\r', '\n', '\0']) {
+        return None;
+    }
+    let (scheme, rest) = trimmed.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") {
+        return None;
+    }
+    let (authority, path_and_query) = match rest.find('/') {
+        Some(idx) => (&rest[..idx], &rest[idx..]),
+        None => (rest, "/"),
+    };
+    if authority.is_empty() || authority.contains('@') || authority.contains('\\') {
+        return None;
+    }
+    let host = match authority.split_once(':') {
+        Some((h, port)) if port == "443" => h,
+        Some(_) => return None,
+        None => authority,
+    };
+    if host.is_empty() {
+        return None;
+    }
+    let path_only = path_and_query.split(['?', '#']).next().unwrap_or(path_and_query);
+    if path_only.contains('\\') || path_only.split('/').any(|seg| seg == "..") {
+        return None;
+    }
+    Some((host.to_ascii_lowercase(), path_only))
+}
+
+/// Only official GitHub release asset URLs belonging to `Isaac503WT/AeroFiles` are accepted.
+pub fn is_trusted_initial_release_url(url: &str) -> bool {
+    let Some((host, path)) = parse_strict_https_url(url) else {
+        return false;
+    };
+    host == "github.com"
+        && path.starts_with("/Isaac503WT/AeroFiles/releases/download/")
+        && path.len() > "/Isaac503WT/AeroFiles/releases/download/".len()
+}
+
+/// Official GitHub release page URL (fallback only when a release has no asset entries).
+pub fn is_trusted_release_page_url(url: &str) -> bool {
+    let Some((host, path)) = parse_strict_https_url(url) else {
+        return false;
+    };
+    host == "github.com" && path.starts_with("/Isaac503WT/AeroFiles/releases/")
+}
+
+/// Redirect allowlist for downloading release artifacts over HTTPS.
+pub fn is_allowed_download_redirect_url(url: &str) -> bool {
+    let Some((host, path)) = parse_strict_https_url(url) else {
+        return false;
+    };
+    match host.as_str() {
+        "github.com" => path.starts_with("/Isaac503WT/AeroFiles/releases/"),
+        "objects.githubusercontent.com"
+        | "release-assets.githubusercontent.com"
+        | "github-releases.githubusercontent.com" => true,
+        _ => false,
+    }
+}
+
+fn pick_asset_url(val: &serde_json::Value, prefer_setup: bool) -> Option<String> {
+    let assets_arr = val.get("assets").and_then(|v| v.as_array());
+    if let Some(assets) = assets_arr
+        && !assets.is_empty()
+    {
+        let find_ext = |ext: &str| {
+            assets.iter().find_map(|a| {
+                let name = a.get("name")?.as_str()?;
+                if name.to_ascii_lowercase().ends_with(ext) {
+                    let url = a.get("browser_download_url")?.as_str()?;
+                    is_trusted_initial_release_url(url).then(|| url.to_string())
+                } else {
+                    None
+                }
             })
+        };
+        return if prefer_setup {
+            find_ext(".exe").or_else(|| find_ext(".zip"))
+        } else {
+            find_ext(".zip").or_else(|| find_ext(".exe"))
+        };
+    }
+    if let Some(html_url) = val.get("html_url").and_then(|v| v.as_str()) {
+        if is_trusted_release_page_url(html_url) {
+            return Some(html_url.to_string());
+        }
+        return None;
+    }
+    Some(format!("{REPO}/releases/latest"))
+}
+
+/// Verified metadata parsed from a signed `SHA256SUMS.txt`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifiedManifest {
+    pub version: String,
+    /// `(filename, lowercase_64_hex_sha256)` entries.
+    pub entries: Vec<(String, String)>,
+}
+
+fn parse_hex_bytes<const N: usize>(raw: &str) -> Option<[u8; N]> {
+    let s = raw.trim();
+    if s.len() != N * 2 || !s.is_ascii() {
+        return None;
+    }
+    let mut out = [0u8; N];
+    let bytes = s.as_bytes();
+    for i in 0..N {
+        let hi = (bytes[i * 2] as char).to_digit(16)?;
+        let lo = (bytes[i * 2 + 1] as char).to_digit(16)?;
+        out[i] = ((hi << 4) | lo) as u8;
+    }
+    Some(out)
+}
+
+pub fn parse_hex_32(raw: &str) -> Option<[u8; 32]> {
+    parse_hex_bytes::<32>(raw)
+}
+
+pub fn decode_ed25519_sig(raw: &[u8]) -> Result<[u8; 64], String> {
+    if raw.len() == 64 {
+        let mut sig = [0u8; 64];
+        sig.copy_from_slice(raw);
+        return Ok(sig);
+    }
+    let text = std::str::from_utf8(raw).map_err(|_| "Firma Ed25519 inválida (no es binaria de 64 bytes ni hexadecimal).".to_string())?;
+    parse_hex_bytes::<64>(text).ok_or_else(|| "Firma Ed25519 inválida (longitud incorrecta).".to_string())
+}
+
+/// Parses `SHA256SUMS.txt` requiring a `# version: <ver>` header and `<64-hex>  <filename>` entries.
+pub fn parse_signed_checksums(manifest_text: &str) -> Result<VerifiedManifest, String> {
+    let mut version: Option<String> = None;
+    let mut entries = Vec::new();
+    for line in manifest_text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            let comment = rest.trim();
+            if let Some(ver) = comment.strip_prefix("version:") {
+                let v = ver.trim().trim_start_matches('v').to_string();
+                if v.is_empty() {
+                    return Err("El manifiesto firmado tiene una versión vacía.".to_string());
+                }
+                version = Some(v);
+            }
+            continue;
+        }
+        let mut parts = trimmed.split_whitespace();
+        let Some(hash) = parts.next() else { continue };
+        let Some(file_name) = parts.next() else {
+            return Err(format!("Línea inválida en SHA256SUMS.txt: {trimmed}"));
+        };
+        if parse_hex_32(hash).is_none() {
+            return Err(format!("Hash SHA-256 inválido en SHA256SUMS.txt para {file_name}."));
+        }
+        entries.push((file_name.to_string(), hash.to_ascii_lowercase()));
+    }
+    let version = version.ok_or_else(|| "El manifiesto SHA256SUMS.txt no incluye '# version: <ver>'.".to_string())?;
+    if entries.is_empty() {
+        return Err("El manifiesto SHA256SUMS.txt no contiene archivos.".to_string());
+    }
+    Ok(VerifiedManifest { version, entries })
+}
+
+pub fn sha256_file(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut file = std::fs::File::open(path).map_err(|e| format!("No se pudo abrir archivo para SHA-256: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).map_err(|e| format!("Error leyendo archivo para SHA-256: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(64);
+    for b in digest {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
+}
+
+fn ct_eq_hex(a: &str, b: &str) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut diff = 0u8;
+    for (x, y) in a.bytes().zip(b.bytes()) {
+        diff |= x ^ y;
+    }
+    diff == 0
+}
+
+/// Fail-closed verification of a downloaded update artifact:
+/// 1. Ed25519 signature over `manifest_bytes` using embedded `pubkey_bytes`.
+/// 2. Requires `# version: <ver>` strictly newer than `current_version` (anti-downgrade).
+/// 3. Exact SHA-256 match of `file_path` against `expected_filename`.
+/// On ANY failure, deletes `file_path` and returns `Err`.
+pub fn verify_update_payload(
+    manifest_bytes: &[u8],
+    sig_bytes: &[u8],
+    pubkey_bytes: &[u8; 32],
+    current_version: &str,
+    expected_filename: &str,
+    file_path: &Path,
+) -> Result<String, String> {
+    let cleanup = |err: String| {
+        let _ = std::fs::remove_file(file_path);
+        Err(err)
     };
-    let asset_url = if prefer_setup {
-        find_ext(".exe").or_else(|| find_ext(".zip"))
-    } else {
-        find_ext(".zip").or_else(|| find_ext(".exe"))
+    let sig = match decode_ed25519_sig(sig_bytes) {
+        Ok(s) => s,
+        Err(e) => return cleanup(e),
     };
-    asset_url
-        .or_else(|| val.get("html_url").and_then(|v| v.as_str()).map(str::to_string))
-        .unwrap_or_else(|| format!("{REPO}/releases/latest"))
+    let pk = ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, pubkey_bytes);
+    if pk.verify(manifest_bytes, &sig).is_err() {
+        return cleanup("La firma Ed25519 de SHA256SUMS.txt no es válida.".to_string());
+    }
+    let manifest_text = match std::str::from_utf8(manifest_bytes) {
+        Ok(t) => t,
+        Err(_) => return cleanup("SHA256SUMS.txt no es UTF-8 válido.".to_string()),
+    };
+    let manifest = match parse_signed_checksums(manifest_text) {
+        Ok(m) => m,
+        Err(e) => return cleanup(e),
+    };
+    if !newer_than_waiting(&manifest.version, current_version) {
+        return cleanup(format!(
+            "Actualización rechazada por protección anti-downgrade (firmada: {}, actual: {}).",
+            manifest.version, current_version
+        ));
+    }
+    let Some((_, expected_hash)) = manifest
+        .entries
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(expected_filename))
+    else {
+        return cleanup(format!("'{expected_filename}' no aparece en SHA256SUMS.txt firmado."));
+    };
+    let actual_hash = match sha256_file(file_path) {
+        Ok(h) => h,
+        Err(e) => return cleanup(e),
+    };
+    if !ct_eq_hex(&actual_hash, expected_hash) {
+        return cleanup("El hash SHA-256 del instalador descargado no coincide con la firma.".to_string());
+    }
+    Ok(actual_hash)
+}
+
+fn updates_dir() -> Result<std::path::PathBuf, String> {
+    let base = crate::settings::local_data_dir()
+        .or_else(crate::settings::app_dir)
+        .ok_or_else(|| "No se encontró un directorio privado de datos para actualizaciones.".to_string())?;
+    let dir = base.join("updates");
+    std::fs::create_dir_all(&dir).map_err(|e| format!("No se pudo crear la carpeta de actualizaciones: {e}"))?;
+    Ok(dir)
+}
+
+fn http_get_with_verified_redirects(
+    agent: &ureq::Agent,
+    initial_url: &str,
+) -> Result<ureq::http::Response<ureq::Body>, String> {
+    if !is_trusted_initial_release_url(initial_url) {
+        return Err("URL inicial de descarga no autorizada.".to_string());
+    }
+    let mut url = initial_url.to_string();
+    for _ in 0..=5 {
+        let resp = agent
+            .get(&url)
+            .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
+            .call()
+            .map_err(|e| format!("Error de red al descargar actualización: {e}"))?;
+        let status = resp.status().as_u16();
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let loc = resp
+                .headers()
+                .get("location")
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| "Redirección HTTP sin encabezado Location.".to_string())?;
+            if !is_allowed_download_redirect_url(loc) {
+                return Err(format!("Redirección bloqueada hacia host no autorizado: {loc}"));
+            }
+            url = loc.to_string();
+            continue;
+        }
+        if status == 200 {
+            return Ok(resp);
+        }
+        return Err(format!("Descarga fallida (HTTP {status})."));
+    }
+    Err("Demasiadas redirecciones al descargar la actualización.".to_string())
+}
+
+fn download_small_bytes(agent: &ureq::Agent, url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let resp = http_get_with_verified_redirects(agent, url)?;
+    let mut reader = resp.into_body().into_reader().take((max_bytes + 1) as u64);
+    let mut out = Vec::new();
+    reader.read_to_end(&mut out).map_err(|e| format!("Error leyendo metadatos de actualización: {e}"))?;
+    if out.len() > max_bytes {
+        return Err("Los metadatos de verificación exceden el tamaño máximo permitido.".to_string());
+    }
+    Ok(out)
 }
 
 /// Parse GitHub's `/releases/latest` JSON into `(tag_name, download_url)`.
@@ -299,7 +636,7 @@ pub fn parse_latest_github_release_for(json: &str, prefer_setup: bool) -> Option
     if tag.is_empty() {
         return None;
     }
-    Some((tag, pick_asset_url(&val, prefer_setup)))
+    Some((tag, pick_asset_url(&val, prefer_setup)?))
 }
 
 /// Parse GitHub's `/releases?per_page=...` array (or a single release object) and return the newest
@@ -331,7 +668,9 @@ pub fn parse_github_releases_for_channel(
                 Some((cur, _)) => newer_than_waiting(&tag, cur),
             };
             if replace {
-                best = Some((tag, pick_asset_url(entry, prefer_setup)));
+                if let Some(url) = pick_asset_url(entry, prefer_setup) {
+                    best = Some((tag, url));
+                }
             }
         }
         best
@@ -341,28 +680,58 @@ pub fn parse_github_releases_for_channel(
     }
 }
 
-/// Downloads `AeroFiles-Setup-x64.exe` into `%TEMP%` with progress updates, ready for 1-click silent restart.
+/// Downloads `AeroFiles-Setup-x64.exe` into the private `updates/` folder, verifies
+/// Ed25519 signature over `SHA256SUMS.txt` (including version anti-downgrade) and SHA-256
+/// of the downloaded file before marking it `State::Ready`. Fail-closed on any error.
 fn download_setup_installer(tag: &str, url: &str) {
     use std::io::{Read, Write};
+    if !is_trusted_initial_release_url(url) {
+        set(State::Failed("URL de descarga no autorizada (solo se permite el repositorio oficial).".to_string()));
+        return;
+    }
+    let pubkey_bytes = match resolve_signing_pubkey(UPDATE_SIGNING_PUBLIC_KEY_HEX) {
+        Ok(k) => k,
+        Err(e) => {
+            set(State::Failed(e));
+            return;
+        }
+    };
+    let upd_dir = match updates_dir() {
+        Ok(d) => d,
+        Err(e) => {
+            set(State::Failed(e));
+            return;
+        }
+    };
     set(State::Downloading(tag.to_string(), 0));
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(300)))
+        .max_redirects(0)
         .http_status_as_error(false)
         .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
         .build()
         .into();
-    let resp = match agent
-        .get(url)
-        .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
-        .call()
-    {
-        Ok(r) if r.status() == 200 => r,
-        Ok(r) => {
-            set(State::Failed(format!("Descarga fallida (HTTP {}).", r.status())));
+
+    let sums_url = format!("{REPO}/releases/download/{tag}/SHA256SUMS.txt");
+    let sig_url = format!("{REPO}/releases/download/{tag}/SHA256SUMS.txt.sig");
+    let manifest_bytes = match download_small_bytes(&agent, &sums_url, 64 * 1024) {
+        Ok(b) => b,
+        Err(e) => {
+            set(State::Failed(format!("No se pudo descargar SHA256SUMS.txt: {e}")));
             return;
         }
+    };
+    let sig_bytes = match download_small_bytes(&agent, &sig_url, 4096) {
+        Ok(b) => b,
         Err(e) => {
-            set(State::Failed(format!("Error al descargar el instalador: {e}")));
+            set(State::Failed(format!("No se pudo descargar SHA256SUMS.txt.sig: {e}")));
+            return;
+        }
+    };
+    let resp = match http_get_with_verified_redirects(&agent, url) {
+        Ok(r) => r,
+        Err(e) => {
+            set(State::Failed(e));
             return;
         }
     };
@@ -372,8 +741,16 @@ fn download_setup_installer(tag: &str, url: &str) {
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.parse::<u64>().ok())
         .unwrap_or(0);
-    let dest = std::env::temp_dir().join(format!("AeroFiles-Setup-{}.exe", tag.trim_start_matches('v')));
-    let mut file = match std::fs::File::create(&dest) {
+    let expected_filename = url.rsplit('/').next().unwrap_or("AeroFiles-Setup-x64.exe");
+    let safe_ver: String = tag
+        .trim_start_matches('v')
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' })
+        .collect();
+    let part = upd_dir.join(format!("AeroFiles-Setup-{safe_ver}-{}.exe.part", std::process::id()));
+    let dest = upd_dir.join(format!("AeroFiles-Setup-{safe_ver}.exe"));
+    let _ = std::fs::remove_file(&part);
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&part) {
         Ok(f) => f,
         Err(e) => {
             set(State::Failed(format!("No se pudo guardar el instalador: {e}")));
@@ -389,7 +766,7 @@ fn download_setup_installer(tag: &str, url: &str) {
             Ok(0) => break,
             Ok(n) => {
                 if let Err(e) = file.write_all(&buf[..n]) {
-                    let _ = std::fs::remove_file(&dest);
+                    let _ = std::fs::remove_file(&part);
                     set(State::Failed(format!("Error escribiendo el instalador: {e}")));
                     return;
                 }
@@ -403,15 +780,41 @@ fn download_setup_installer(tag: &str, url: &str) {
                 }
             }
             Err(e) => {
-                let _ = std::fs::remove_file(&dest);
+                let _ = std::fs::remove_file(&part);
                 set(State::Failed(format!("Descarga interrumpida: {e}")));
                 return;
             }
         }
     }
-    let _ = file.flush();
+    if let Err(e) = file.sync_all() {
+        let _ = std::fs::remove_file(&part);
+        set(State::Failed(format!("Error sincronizando el instalador: {e}")));
+        return;
+    }
     drop(file);
-    *PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()) = Some(dest);
+
+    set(State::Preparing(tag.to_string()));
+    let verified_sha256 = match verify_update_payload(
+        &manifest_bytes,
+        &sig_bytes,
+        &pubkey_bytes,
+        AEROFILES_VERSION,
+        expected_filename,
+        &part,
+    ) {
+        Ok(h) => h,
+        Err(e) => {
+            let _ = std::fs::remove_file(&part);
+            set(State::Failed(e));
+            return;
+        }
+    };
+    if let Err(e) = std::fs::rename(&part, &dest) {
+        let _ = std::fs::remove_file(&part);
+        set(State::Failed(format!("No se pudo finalizar el instalador verificado: {e}")));
+        return;
+    }
+    *PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()) = Some((dest, verified_sha256));
     set(State::Ready(tag.to_string()));
 }
 
@@ -440,12 +843,7 @@ fn check_github_release_portable(quiet: bool) {
     } else {
         format!("{repo_api}/releases?per_page=20")
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-        .build()
-        .into();
+    let agent = github_api_agent(Duration::from_secs(10));
     let mut req = agent
         .get(&api)
         .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
@@ -970,7 +1368,16 @@ pub fn restart_to_update() {
         log::warn!("update: not applied, this process runs inside the package {package}");
         return;
     }
-    if let Some(setup_exe) = PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+    if let Some((setup_exe, expected_sha256)) = PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()).clone() {
+        match sha256_file(&setup_exe) {
+            Ok(actual) if ct_eq_hex(&actual, &expected_sha256) => {}
+            _ => {
+                let _ = std::fs::remove_file(&setup_exe);
+                *PENDING_SETUP_EXE.lock().unwrap_or_else(|p| p.into_inner()) = None;
+                set(State::Failed("Verificación de integridad previa a instalar falló; archivo eliminado.".to_string()));
+                return;
+            }
+        }
         rf_win::single_instance::send_to(&crate::look::ipc::app_name(), &crate::look::ipc::Msg::Quit.encode());
         std::thread::sleep(Duration::from_millis(300));
         crate::dock::control::stop_for_update();
@@ -1307,27 +1714,28 @@ mod tests {
         use super::{AEROFILES_VERSION, parse_github_releases_for_channel, parse_latest_github_release, parse_latest_github_release_for};
         use crate::settings::UpdateChannel;
         let json = r#"{
-            "tag_name": "v0.7.0",
+            "tag_name": "v0.8.0",
             "draft": false,
-            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.7.0",
+            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.8.0",
             "assets": [
                 {
                     "name": "AeroFiles-Portable-x64.zip",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Portable-x64.zip"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.8.0/AeroFiles-Portable-x64.zip"
                 },
                 {
                     "name": "AeroFiles-Setup-x64.exe",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.8.0/AeroFiles-Setup-x64.exe"
                 }
             ]
         }"#;
         let (tag, url) = parse_latest_github_release(json).expect("valid release json");
-        assert_eq!(tag, "v0.7.0");
+        assert_eq!(tag, "v0.8.0");
         assert!(url.ends_with("AeroFiles-Portable-x64.zip"));
         let (setup_tag, setup_url) = parse_latest_github_release_for(json, true).expect("valid setup json");
-        assert_eq!(setup_tag, "v0.7.0");
+        assert_eq!(setup_tag, "v0.8.0");
         assert!(setup_url.ends_with("AeroFiles-Setup-x64.exe"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.7.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.6.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.5.0", AEROFILES_VERSION));
 
@@ -1557,5 +1965,130 @@ mod waiting_tests {
         // the local packages' names ("-local.N") and a leading v
         assert!(newer_than_waiting("v1.1.6", "1.1.5-local.4"));
         assert!(!newer_than_waiting("1.1.5-local.3", "1.1.5-local.4"));
+    }
+
+    #[test]
+    fn c1_rejects_untrusted_download_url_from_release_json() {
+        let evil = r#"{
+            "tag_name": "v9.9.9",
+            "draft": false,
+            "assets": [{
+                "name": "AeroFiles-Setup-x64.exe",
+                "browser_download_url": "https://evil.example/AeroFiles-Setup-x64.exe"
+            }]
+        }"#;
+        assert!(
+            super::parse_latest_github_release_for(evil, true).is_none(),
+            "el actualizador debe rechazar URLs de descarga que no pertenezcan al repo oficial de GitHub"
+        );
+        let http_downgrade = r#"{
+            "tag_name": "v9.9.9",
+            "draft": false,
+            "assets": [{
+                "name": "AeroFiles-Setup-x64.exe",
+                "browser_download_url": "http://github.com/Isaac503WT/AeroFiles/releases/download/v9.9.9/AeroFiles-Setup-x64.exe"
+            }]
+        }"#;
+        assert!(
+            super::parse_latest_github_release_for(http_downgrade, true).is_none(),
+            "el actualizador debe rechazar URLs HTTP sin TLS"
+        );
+    }
+
+    #[test]
+    fn c1_signed_update_policy_ed25519_antidowngrade_and_github_redirects() {
+        use ring::signature::{Ed25519KeyPair, KeyPair};
+        use super::{
+            UPDATE_SIGNING_PUBLIC_KEY_HEX, is_allowed_download_redirect_url,
+            is_trusted_initial_release_url, sha256_file, verify_update_payload,
+        };
+
+        // Configured public key is valid; missing key fails closed.
+        assert!(super::resolve_signing_pubkey(UPDATE_SIGNING_PUBLIC_KEY_HEX).is_ok());
+        assert!(super::resolve_signing_pubkey(None).is_err());
+        assert!(super::resolve_signing_pubkey(Some("not-hex")).is_err());
+
+        // URL & redirect allowlist checks.
+        assert!(is_trusted_initial_release_url(
+            "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
+        ));
+        assert!(!is_trusted_initial_release_url(
+            "http://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
+        ));
+        assert!(!is_trusted_initial_release_url(
+            "https://github.com/OtherOwner/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
+        ));
+        assert!(!is_trusted_initial_release_url(
+            "https://github.com@evil.example/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
+        ));
+        assert!(!is_trusted_initial_release_url(
+            "https://github.com/Isaac503WT/AeroFiles/releases/download/../../evil/setup.exe"
+        ));
+
+        assert!(is_allowed_download_redirect_url("https://objects.githubusercontent.com/github-production-release-asset/abc"));
+        assert!(is_allowed_download_redirect_url("https://release-assets.githubusercontent.com/asset/123"));
+        assert!(is_allowed_download_redirect_url("https://github-releases.githubusercontent.com/asset/123"));
+        assert!(!is_allowed_download_redirect_url("http://objects.githubusercontent.com/asset/123"));
+        assert!(!is_allowed_download_redirect_url("https://objects.githubusercontent.com.evil.example/asset"));
+        assert!(!is_allowed_download_redirect_url("https://evil.example/setup.exe"));
+
+        // Ephemeral test-only Ed25519 keypair (never committed as a real signing key).
+        let kp = Ed25519KeyPair::from_seed_unchecked(&[0x42u8; 32]).unwrap();
+        let mut pubkey = [0u8; 32];
+        pubkey.copy_from_slice(kp.public_key().as_ref());
+        let wrong_kp = Ed25519KeyPair::from_seed_unchecked(&[0x99u8; 32]).unwrap();
+        let mut wrong_pubkey = [0u8; 32];
+        wrong_pubkey.copy_from_slice(wrong_kp.public_key().as_ref());
+
+        let dir = std::env::temp_dir().join(format!("aerofiles-c1-sig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let write_pkg = |name: &str, bytes: &[u8]| {
+            let p = dir.join(name);
+            std::fs::write(&p, bytes).unwrap();
+            p
+        };
+
+        // 1. Valid newer release passes.
+        let pkg = write_pkg("valid.exe", b"authentic-installer-bytes");
+        let hash = sha256_file(&pkg).unwrap();
+        let manifest = format!("# version: 0.7.0\n{hash}  AeroFiles-Setup-x64.exe\n");
+        let sig = kp.sign(manifest.as_bytes());
+        assert_eq!(
+            verify_update_payload(manifest.as_bytes(), sig.as_ref(), &pubkey, "0.6.0", "AeroFiles-Setup-x64.exe", &pkg).unwrap(),
+            hash
+        );
+
+        // 2. Tampered manifest fails and deletes downloaded file.
+        let pkg_t = write_pkg("tampered_manifest.exe", b"authentic-installer-bytes");
+        let bad_manifest = format!("# version: 0.7.1\n{hash}  AeroFiles-Setup-x64.exe\n");
+        assert!(verify_update_payload(bad_manifest.as_bytes(), sig.as_ref(), &pubkey, "0.6.0", "AeroFiles-Setup-x64.exe", &pkg_t).is_err());
+        assert!(!pkg_t.exists());
+
+        // 3. Wrong public key fails and deletes file.
+        let pkg_k = write_pkg("wrong_key.exe", b"authentic-installer-bytes");
+        assert!(verify_update_payload(manifest.as_bytes(), sig.as_ref(), &wrong_pubkey, "0.6.0", "AeroFiles-Setup-x64.exe", &pkg_k).is_err());
+        assert!(!pkg_k.exists());
+
+        // 4. Equal or older signed version rejected (anti-downgrade) and deletes file.
+        for old_ver in ["0.6.0", "0.5.9"] {
+            let pkg_d = write_pkg(&format!("downgrade_{old_ver}.exe"), b"authentic-installer-bytes");
+            let m_old = format!("# version: {old_ver}\n{hash}  AeroFiles-Setup-x64.exe\n");
+            let s_old = kp.sign(m_old.as_bytes());
+            assert!(verify_update_payload(m_old.as_bytes(), s_old.as_ref(), &pubkey, "0.6.0", "AeroFiles-Setup-x64.exe", &pkg_d).is_err());
+            assert!(!pkg_d.exists());
+        }
+
+        // 5. Tampered binary (SHA-256 mismatch) fails and deletes file.
+        let pkg_b = write_pkg("tampered_bin.exe", b"evil-modified-bytes");
+        assert!(verify_update_payload(manifest.as_bytes(), sig.as_ref(), &pubkey, "0.6.0", "AeroFiles-Setup-x64.exe", &pkg_b).is_err());
+        assert!(!pkg_b.exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m5_github_api_agent_builds_with_platform_verifier() {
+        let _agent = super::github_api_agent(std::time::Duration::from_secs(5));
     }
 }

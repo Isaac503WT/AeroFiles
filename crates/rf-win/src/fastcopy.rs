@@ -733,7 +733,13 @@ fn run_job_inner(j: &Job, run: &Run) -> windows::core::Result<()> {
             if !j.resume {
                 let _ = std::fs::remove_file(&tmp);
             }
-            copy_or_resume(j, &tmp, run)?;
+            if let Err(e) = copy_or_resume(j, &tmp, run) {
+                // Remove partial temp file when the user explicitly cancels; keep it on unexpected crash so `resume()` can continue.
+                if run.cancelled() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                return Err(e);
+            }
             drop_wsl_zone(&tmp);
             move_into_place(&tmp, &j.dst, true).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
@@ -1438,13 +1444,16 @@ fn inside(inner: &Path, outer: &Path) -> bool {
 }
 
 /// Same drive letter or same `\\server\share`: a move there is a rename.
+/// Normalizes verbatim `\\?\` and `\\?\UNC\` prefixes so mixed spellings compare equal.
 fn same_volume(a: &Path, b: &Path) -> bool {
-    use std::path::Component;
-    let root = |p: &Path| match p.components().next() {
-        Some(Component::Prefix(x)) => Some(x.as_os_str().to_string_lossy().to_lowercase()),
-        _ => None,
+    let valid_key = |k: &str| {
+        (k.len() == 2 && k.as_bytes()[0].is_ascii_alphabetic() && k.as_bytes()[1] == b':')
+            || k.strip_prefix(r"\\")
+                .and_then(|r| r.split_once('\\'))
+                .is_some_and(|(srv, sh)| !srv.is_empty() && !sh.is_empty())
     };
-    root(a).is_some() && root(a) == root(b)
+    let (ka, kb) = (volume_key(a), volume_key(b));
+    valid_key(&ka) && ka.eq_ignore_ascii_case(&kb)
 }
 
 /// The kinds chosen by hand for drives (Settings › Advanced), by volume key ("E:"): they win over what Windows reports.
@@ -1513,10 +1522,19 @@ fn volume_key(p: &Path) -> String {
 }
 
 /// Whether `p` is on a local or network file system path we can copy into directly (not a
-/// shell namespace, library, phone, …).
+/// shell namespace, library, phone, or device/volume GUID path).
 fn local_fs(p: &Path) -> bool {
     let s = p.to_string_lossy();
-    (s.len() >= 3 && s.as_bytes()[1] == b':') || s.starts_with(r"\\") && !s.starts_with(r"\\?\")
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return rest.split_once('\\').is_some_and(|(srv, sh)| !srv.is_empty() && !sh.is_empty());
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        let b = rest.as_bytes();
+        return b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+    }
+    let b = s.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || (s.starts_with(r"\\") && !s.starts_with(r"\\?\"))
 }
 
 #[cfg(test)]
@@ -2330,5 +2348,79 @@ mod tests {
         assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &b_diff, step: 13 }, &mut ba, &mut bb).unwrap());
         assert!(!same_readers(&mut ShortReader { data: &a, step: 7 }, &mut ShortReader { data: &a[..99], step: 13 }, &mut ba, &mut bb).unwrap());
         assert!(!same_readers(&mut ShortReader { data: &a[..99], step: 7 }, &mut ShortReader { data: &a, step: 13 }, &mut ba, &mut bb).unwrap());
+    }
+
+    #[test]
+    fn disk_full_simulated_cancels_before_writing() {
+        // Cancel immediately when simulated disk reports insufficient space.
+        assert!(!settle_room(|| Some(1024), |free| {
+            assert_eq!(free, 1024);
+            NoRoom::Cancel
+        }));
+        // Retry succeeds once simulated free space becomes sufficient.
+        let checks = AtomicUsize::new(0);
+        assert!(settle_room(
+            || {
+                let n = checks.fetch_add(1, Ordering::Relaxed);
+                if n == 0 { Some(512) } else { None }
+            },
+            |_| NoRoom::Retry
+        ));
+        assert_eq!(checks.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn m2_cancelled_replace_cleans_up_rfpart_and_keeps_original() {
+        let base = base("fastcopy-m2-cancel-rfpart");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("src.bin");
+        let dst = base.join("dst.bin");
+        std::fs::write(&src, vec![b'N'; 64 * 1024]).unwrap();
+        std::fs::write(&dst, b"original-content").unwrap();
+
+        let t = tracker();
+        t.cancel.store(true, Ordering::Relaxed);
+        let run = Run {
+            tracker: &t,
+            tag: "m2tag".to_string(),
+            restartable: false,
+            total: 64 * 1024,
+            done: AtomicU64::new(0),
+            cancel: AtomicI32::new(0),
+            clock: Mutex::new((Instant::now(), 0)),
+            last_report: Mutex::new(Instant::now()),
+        };
+        let tmp = part_name(&dst, &run.tag);
+        std::fs::write(&tmp, b"partial-leftover").unwrap();
+
+        let job = Job {
+            src: src.clone(),
+            dst: dst.clone(),
+            size: 64 * 1024,
+            op: Op::Copy,
+            replace: true,
+            resume: true,
+        };
+        let res = run_job_inner(&job, &run);
+        assert!(res.is_err(), "cancelled replace copy must return Err");
+        assert!(!tmp.exists(), "cancelled replace copy must delete orphaned .rfpart file");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"original-content");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn m3_local_fs_and_same_volume_accept_verbatim_paths() {
+        assert!(local_fs(Path::new(r"C:\Temp\a.txt")));
+        assert!(local_fs(Path::new(r"\\?\C:\Temp\a.txt")));
+        assert!(local_fs(Path::new(r"\\server\share\dir")));
+        assert!(local_fs(Path::new(r"\\?\UNC\server\share\dir")));
+        assert!(!local_fs(Path::new(r"\\?\Volume{12345678-1234-1234-1234-1234567890ab}\a.txt")));
+        assert!(!local_fs(Path::new(r"\\?\UNC\server\")));
+
+        assert!(same_volume(Path::new(r"C:\a"), Path::new(r"\\?\c:\b\c")));
+        assert!(same_volume(Path::new(r"\\server\share\a"), Path::new(r"\\?\UNC\SERVER\SHARE\b")));
+        assert!(!same_volume(Path::new(r"C:\a"), Path::new(r"\\?\D:\b")));
+        assert!(!same_volume(Path::new(r"\\?\Volume{abc}\a"), Path::new(r"\\?\Volume{abc}\b")));
     }
 }

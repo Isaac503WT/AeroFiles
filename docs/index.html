@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AeroFiles v0.6.0 — Explorador de archivos ultrarrápido para Windows</title>
-  <meta name="description" content="AeroFiles es un explorador de archivos nativo para Windows escrito en Rust + GPUI: búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.">
+  <title>AeroFiles v0.7.0 — Explorador de archivos para Windows</title>
+  <meta name="description" content="AeroFiles es un explorador de archivos nativo para Windows escrito en Rust + GPUI: correcciones contra pérdida de datos, verificación Ed25519, búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://isaac503wt.github.io/AeroFiles/">
-  <meta property="og:title" content="AeroFiles v0.6.0 — Explorador de archivos en Rust + GPUI">
+  <meta property="og:title" content="AeroFiles v0.7.0 — Explorador de archivos en Rust + GPUI">
   <meta property="og:description" content="Búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas Aero, AeroCloud y auto-actualización por canales.">
   <meta property="og:image" content="https://isaac503wt.github.io/AeroFiles/showcase/social-preview.png">
   <meta property="og:image:width" content="1280">
@@ -387,14 +387,14 @@
       <a class="brand" href="#">
         <span class="brand-dot">A</span>
         <span>AeroFiles</span>
-        <span class="brand-ver">v0.6.0</span>
+        <span class="brand-ver">v0.7.0</span>
       </a>
       <nav>
         <a href="#video">Tour en video</a>
         <a href="#novedades">Novedades</a>
         <a href="#atajos">Atajos</a>
         <a href="#galeria">Galería</a>
-        <a href="https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.6.0">Releases</a>
+        <a href="https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.7.0">Releases</a>
         <a href="https://github.com/Isaac503WT/AeroFiles">GitHub</a>
       </nav>
     </div>
@@ -406,23 +406,23 @@
         <span class="eyebrow">Rust + GPUI · Windows x64 · Licencia MIT</span>
         <h1>El explorador de archivos<br>que sí se siente tuyo.</h1>
         <p class="lead">
-          <strong>AeroFiles v0.6.0</strong> combina velocidad nativa en Rust con <strong>búsqueda profunda paralela</strong>,
-          <strong>terminal ConPTY integrada</strong>, <strong>Aero Rename</strong>, <strong>Aero Rules Daemon</strong>,
-          <strong>DirectLook enriquecido</strong>, <strong>15 temas oficiales</strong> y <strong>AeroCloud multi-nube</strong>.
+          <strong>AeroFiles v0.7.0</strong> refuerza la seguridad de tus archivos con <strong>correcciones contra pérdida de datos</strong>,
+          <strong>actualizaciones verificadas por firma Ed25519</strong>, búsqueda profunda paralela, terminal ConPTY integrada,
+          Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.
         </p>
 
         <div class="cta-row">
-          <a id="setup-btn" class="btn btn-primary" href="https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Setup-x64.exe">
-            ⬇ Descargar v0.6.0 (Setup.exe)
+          <a id="setup-btn" class="btn btn-primary" href="https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe">
+            ⬇ Descargar v0.7.0 (Setup.exe)
           </a>
-          <a id="portable-btn" class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles/releases/download/v0.6.0/AeroFiles-Portable-x64.zip">
+          <a id="portable-btn" class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Portable-x64.zip">
             📦 Portable (.zip)
           </a>
           <a class="btn btn-secondary" href="https://github.com/Isaac503WT/AeroFiles">
             Ver código
           </a>
         </div>
-        <p id="release-meta" class="release-meta">v0.6.0 · Setup 30.2 MB · Portable 42.0 MB · Windows 10/11 (x64) · Canales Estable / Beta / Nightly</p>
+        <p id="release-meta" class="release-meta">v0.7.0 · Windows 10/11 (x64) · Canales Estable / Beta / Nightly · Sin firma Authenticode</p>
 
         <div class="theme-strip" aria-label="Vista previa interactiva de temas Aero">
           <span class="theme-strip-label">Prueba los acentos Aero:</span>
@@ -460,36 +460,41 @@
       </section>
 
       <section id="novedades">
-        <h2 class="sec-title">Todo lo nuevo en AeroFiles v0.6.0</h2>
-        <p class="sec-sub">Potencia real para desarrolladores y uso diario sin sacrificar fluidez en GPUI ni bajo consumo de memoria.</p>
+        <h2 class="sec-title">Novedades en AeroFiles v0.7.0 y v0.6.0</h2>
+        <p class="sec-sub">Endurecimiento de seguridad y fiabilidad en <code>v0.7.0</code> sobre las herramientas de <code>v0.6.0</code>. Si vienes de una versión anterior, se recomienda instalar <code>v0.7.0</code> manualmente.</p>
         <div class="grid">
           <article class="card">
-            <span class="card-badge">Nuevo v0.6.0</span>
+            <span class="card-badge">Nuevo v0.7.0</span>
+            <h3>🛡️ Seguridad y verificación Ed25519</h3>
+            <p>Actualizaciones verificadas con <code>SHA256SUMS.txt.sig</code> y protección anti-downgrade, correcciones contra pérdida de datos en Aero Drop, Aero Rules, renombrado masivo, AeroCloud, restauración de perfil y borrado mixto. Sin firma Authenticode todavía.</p>
+          </article>
+          <article class="card">
+            <span class="card-badge">v0.6.0</span>
             <h3>🔎 Búsqueda profunda paralela</h3>
             <p>Pulsa <code>Ctrl+Alt+F</code> para buscar contenido dentro de archivos y usar filtros naturales (<code>size:</code>, <code>modified:</code>, <code>content:</code>) con detección inteligente de SSD vs. HDD.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.6.0</span>
+            <span class="card-badge">v0.6.0</span>
             <h3>✏️ Aero Rename</h3>
             <p>Renombrado masivo con vista previa en tiempo real (<em>Antes → Después</em>), Regex, numeración secuencial, limpieza de caracteres y exclusión individual por archivo.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.6.0</span>
+            <span class="card-badge">v0.6.0</span>
             <h3>💻 Terminal ConPTY integrada</h3>
             <p>Panel inferior virtualizado en GPUI (<code>Ctrl+`</code>) sincronizado con la carpeta actual y la barra de proyectos, con <em>coalescing</em> a 60 FPS y respeto al scroll manual.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.6.0</span>
+            <span class="card-badge">v0.6.0</span>
             <h3>👁️ DirectLook enriquecido</h3>
-            <p>Vista rápida con <code>Espacio</code>: visor tabular instantáneo para JSON/NDJSON, mejoras en CSV, resaltado de sintaxis y metadatos de audio (título, artista, duración, bitrate).</p>
+            <p>Vista rápida con <code>Espacio</code>: visor tabular para JSON/NDJSON sin doble lectura en disco, mejoras en CSV, resaltado de sintaxis y metadatos de audio (título, artista, duración, bitrate).</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.6.0</span>
+            <span class="card-badge">v0.6.0</span>
             <h3>🧹 Aero Rules Daemon</h3>
-            <p>Vigilancia de carpetas en tiempo real con <em>debounce</em> y caché en memoria, ignorando descargas activas (<code>.crdownload</code>, <code>.part</code>, <code>.tmp</code>).</p>
+            <p>Vigilancia de carpetas en tiempo real con <em>debounce</em> y caché en memoria, ignorando descargas activas (<code>.crdownload</code>, <code>.part</code>, <code>.tmp</code>), con vista previa y deshacer.</p>
           </article>
           <article class="card">
-            <span class="card-badge">Nuevo v0.6.0</span>
+            <span class="card-badge">v0.6.0</span>
             <h3>🚀 Canales, WinGet y Scoop</h3>
             <p>Selector de canal (<strong>Estable / Beta / Nightly</strong>) en <em>Configuración → Acerca de</em> y soporte de manifiestos para <strong>WinGet</strong> y <strong>Scoop</strong>.</p>
           </article>

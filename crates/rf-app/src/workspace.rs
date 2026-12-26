@@ -12592,9 +12592,14 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Drop", "Abre una carpeta local para copiar.".to_string(), window, cx);
                     return;
                 };
-                std::thread::spawn(move || {
-                    let (ok, err) = crate::drop_tray::copy_all_to(&items, &dest);
-                    log::info!("aero drop copy: ok={ok}, err={err}");
+                if let Err(msg) = crate::drop_tray::validate_transfer_target(&items, &dest) {
+                    crate::prompt::notice("Aero Drop", msg, window, cx);
+                    return;
+                }
+                #[cfg(windows)]
+                crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Copy, items, dest, |_, cx| {
+                    crate::drop_tray::clear();
+                    cx.refresh_windows();
                 });
                 crate::prompt::notice("Aero Drop", "Copiando elementos en segundo plano…".to_string(), window, cx);
             }))
@@ -12608,10 +12613,14 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Drop", "Abre una carpeta local para mover.".to_string(), window, cx);
                     return;
                 };
-                crate::drop_tray::clear();
-                std::thread::spawn(move || {
-                    let (ok, err) = crate::drop_tray::move_all_to(&items, &dest);
-                    log::info!("aero drop move: ok={ok}, err={err}");
+                if let Err(msg) = crate::drop_tray::validate_transfer_target(&items, &dest) {
+                    crate::prompt::notice("Aero Drop", msg, window, cx);
+                    return;
+                }
+                #[cfg(windows)]
+                crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Move, items, dest, |_, cx| {
+                    crate::drop_tray::clear();
+                    cx.refresh_windows();
                 });
                 crate::prompt::notice("Aero Drop", "Moviendo elementos en segundo plano…".to_string(), window, cx);
             }))
@@ -12624,12 +12633,7 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Rules", "Abre una carpeta local para organizar.".to_string(), window, cx);
                     return;
                 };
-                std::thread::spawn(move || {
-                    let store = crate::rules::load();
-                    let report = crate::rules::run_on_dir(&dir, &store.rules, false);
-                    log::info!("aero rules: matched={} moved={} skipped={}", report.matched, report.moved, report.skipped);
-                });
-                crate::prompt::notice("Aero Rules", "Organizando carpeta en segundo plano…".to_string(), window, cx);
+                crate::rules::prompt_preview_and_run(dir, window, cx);
             }))
             .on_action(cx.listener(|_, _: &BackupProfileToCloud, window, cx| {
                 let remotes = crate::gdrive::list_all_remotes();
@@ -12645,17 +12649,8 @@ impl Render for Workspace {
                 crate::prompt::notice("Aero Profile", format!("Respaldando perfil en {}…", first.name), window, cx);
             }))
             .on_action(cx.listener(|_, _: &RestoreProfileFromCloud, window, cx| {
-                let remotes = crate::gdrive::list_all_remotes();
-                let Some(first) = remotes.into_iter().next() else {
-                    crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
-                    return;
-                };
-                let name = first.name.clone();
-                std::thread::spawn(move || match crate::profile_sync::restore_from_remote(&name) {
-                    Ok(()) => log::info!("aero profile restored from {name}"),
-                    Err(e) => log::warn!("aero profile restore failed: {e}"),
-                });
-                crate::prompt::notice("Aero Profile", format!("Restaurando perfil desde {}…", first.name), window, cx);
+                let names: Vec<String> = crate::gdrive::list_all_remotes().into_iter().map(|r| r.name).collect();
+                crate::profile_sync::prompt_restore_from_remotes(names, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CompareDualPanes, window, cx| {
                 let tab = &this.tabs[this.active];

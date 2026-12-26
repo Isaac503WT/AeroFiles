@@ -5184,18 +5184,8 @@ fn aero_rules_card(p: &Palette) -> AnyElement {
                             }))
                         })
                         .when_some(dl, |d, dir| {
-                            d.child(button("aero-rules-run-dl", p, "Organizar Descargas", move |_, cx| {
-                                let target = dir.clone();
-                                std::thread::spawn(move || {
-                                    let s = crate::rules::load();
-                                    let r = crate::rules::run_on_dir(&target, &s.rules, false);
-                                    crate::rules::set_last_preview(format!(
-                                        "Listo: {} movidos, {} omitidos.",
-                                        r.moved, r.skipped
-                                    ));
-                                    log::info!("aero rules downloads: matched={} moved={} skipped={}", r.matched, r.moved, r.skipped);
-                                });
-                                crate::refresh_active_window(cx);
+                            d.child(button("aero-rules-run-dl", p, "Organizar Descargas", move |window, cx| {
+                                crate::rules::prompt_preview_and_run(dir.clone(), window, cx);
                             }))
                         }),
                 ),

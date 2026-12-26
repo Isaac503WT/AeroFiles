@@ -335,8 +335,15 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
         // Aero Profile card: 1-click cloud backup & restore for settings, AeroSpaces, AeroRules & tags
         if let Some((first_remote, _, _, _)) = snap.remotes.first() {
             let r_backup = first_remote.name.clone();
-            let r_restore = first_remote.name.clone();
-            let r_label = first_remote.name.clone();
+            let all_remote_names: Vec<String> = snap.remotes.iter().map(|(r, _, _, _)| r.name.clone()).collect();
+            let subtitle = if all_remote_names.len() == 1 {
+                format!("Respalda settings.toml, AeroSpaces, AeroRules y etiquetas en {}:AeroFiles-Profile", all_remote_names[0])
+            } else {
+                format!(
+                    "Respalda settings.toml, AeroSpaces, AeroRules y etiquetas ({} remotos disponibles · AeroFiles-Profile)",
+                    all_remote_names.len()
+                )
+            };
             let last_bk = crate::profile_sync::last_backup_label();
             v.push(
                 h_flex()
@@ -360,7 +367,7 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                                 div()
                                     .text_xs()
                                     .text_color(p.text_secondary)
-                                    .child(format!("Respalda settings.toml, AeroSpaces, AeroRules y etiquetas en {r_label}:AeroFiles-Profile")),
+                                    .child(subtitle),
                             )
                             .when_some(last_bk, |d, lbl| {
                                 d.child(div().text_xs().text_color(p.text_tertiary).child(lbl))
@@ -373,12 +380,8 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                             Err(e) => log::warn!("aero profile backup failed: {e}"),
                         });
                     }))
-                    .child(button("aero-profile-restore", p, "Restaurar", move |_, _| {
-                        let r = r_restore.clone();
-                        std::thread::spawn(move || match crate::profile_sync::restore_from_remote(&r) {
-                            Ok(()) => log::info!("aero profile restored from {r}"),
-                            Err(e) => log::warn!("aero profile restore failed: {e}"),
-                        });
+                    .child(button("aero-profile-restore", p, "Restaurar", move |window, cx| {
+                        crate::profile_sync::prompt_restore_from_remotes(all_remote_names.clone(), window, cx);
                     }))
                     .into_any_element(),
             );

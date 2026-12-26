@@ -15,12 +15,26 @@ pub mod proto;
 #[cfg_attr(test, allow(dead_code))]
 mod ipc;
 
+fn log_dir() -> Option<std::path::PathBuf> {
+    #[cfg(test)]
+    {
+        return Some(std::env::temp_dir().join(format!("aerofiles-rf-dialog-test-{}", std::process::id())));
+    }
+    #[cfg(not(test))]
+    {
+        if let Some(cfg) = std::env::var_os("RUSTYFILES_CONFIG_DIR").filter(|d| !d.is_empty()) {
+            return Some(std::path::PathBuf::from(cfg));
+        }
+        std::env::var_os("LOCALAPPDATA").map(|base| std::path::PathBuf::from(base).join("rustyfiles"))
+    }
+}
+
 /// One line to `%LOCALAPPDATA%/rustyfiles/dialog.log` (kept under 256 KB): which app asked,
 /// whether rustyfiles answered, and how the app read the result. For diagnosing apps.
+/// Unit tests redirect to a process-scoped temp directory and never touch real `%LOCALAPPDATA%`.
 pub(crate) fn log(line: &str) {
     use std::io::Write;
-    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return };
-    let dir = std::path::PathBuf::from(base).join("rustyfiles");
+    let Some(dir) = log_dir() else { return };
     let path = dir.join("dialog.log");
     if std::fs::metadata(&path).is_ok_and(|m| m.len() > 256 << 10) {
         let _ = std::fs::remove_file(&path);
@@ -1508,5 +1522,17 @@ mod tests {
         assert!(!env_bypass_enabled(Some("")));
         assert!(!env_bypass_enabled(Some("0")));
         assert!(!env_bypass_enabled(Some("false")));
+    }
+
+    #[test]
+    fn dialog_log_uses_temp_dir_in_tests_not_real_localappdata() {
+        let dir = super::log_dir().expect("log_dir must return temp dir in tests");
+        assert!(dir.starts_with(std::env::temp_dir()), "expected temp dir, got {}", dir.display());
+        if let Some(real_local) = std::env::var_os("LOCALAPPDATA").map(std::path::PathBuf::from) {
+            assert!(!dir.starts_with(real_local.join("rustyfiles")), "must not write to real %LOCALAPPDATA%\\rustyfiles");
+        }
+        super::log("unit-test isolation check");
+        assert!(dir.join("dialog.log").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
