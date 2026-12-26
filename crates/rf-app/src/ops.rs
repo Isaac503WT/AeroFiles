@@ -229,20 +229,36 @@ pub struct Flattened {
 }
 
 /// Worker of "Flatten folder". `rec` gets every step that happened, also when it fails or is
-/// cancelled half way, so even that can be undone.
+/// cancelled half way, so even that can be undone. Skips symlinks and Windows junctions/reparse points.
 fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> anyhow::Result<bool> {
     use std::sync::atomic::Ordering;
+    let is_reparse = |m: &std::fs::Metadata| -> bool {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            m.file_attributes() & 0x0400 != 0
+        }
+        #[cfg(not(windows))]
+        {
+            m.file_type().is_symlink()
+        }
+    };
     let mut files = Vec::new();
     let mut dirs = Vec::new();
     let mut stack = vec![dir.to_path_buf()];
     while let Some(d) = stack.pop() {
         for e in std::fs::read_dir(&d)?.flatten() {
             let p = e.path();
-            let ft = e.file_type()?;
-            if ft.is_dir() && !ft.is_symlink() {
+            let Ok(meta) = std::fs::symlink_metadata(&p) else {
+                continue;
+            };
+            if is_reparse(&meta) {
+                continue;
+            }
+            if meta.is_dir() {
                 stack.push(p.clone());
                 dirs.push(p);
-            } else if d != dir {
+            } else if meta.is_file() && d != dir {
                 files.push(p);
             }
         }
@@ -254,17 +270,29 @@ fn flatten(dir: &std::path::Path, t: &fileops::Tracker, rec: &mut Flattened) -> 
         }
         let name = f.file_name().unwrap_or_default().to_string_lossy().into_owned();
         (t.on_progress)(total, i as u32, Some(name.clone()));
-        let mut dest = dir.join(&name);
         let (stem, ext) = match name.rfind('.') {
             Some(i) if i > 0 => (name[..i].to_string(), name[i..].to_string()),
             _ => (name.clone(), String::new()),
         };
-        let mut n = 2;
-        while dest.exists() {
-            dest = dir.join(format!("{stem} ({n}){ext}"));
-            n += 1;
-        }
-        std::fs::rename(f, &dest)?;
+        let mut n = 1usize;
+        let dest = loop {
+            let candidate = if n == 1 { dir.join(&name) } else { dir.join(format!("{stem} ({n}){ext}")) };
+            if std::fs::symlink_metadata(&candidate).is_ok() {
+                n += 1;
+                continue;
+            }
+            #[cfg(windows)]
+            let res = fileops::rename_no_replace(f, &candidate);
+            #[cfg(not(windows))]
+            let res = std::fs::rename(f, &candidate);
+            match res {
+                Ok(()) => break candidate,
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists || e.raw_os_error() == Some(183) => {
+                    n += 1;
+                }
+                Err(e) => return Err(e.into()),
+            }
+        };
         rec.moves.push((f.clone(), dest));
     }
     // deepest first: a folder is empty once its children are gone
@@ -289,14 +317,18 @@ pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
     }
     let mut failed = 0usize;
     for (old, new) in rec.moves.iter().rev() {
-        if old.exists() || !new.exists() {
+        if std::fs::symlink_metadata(old).is_ok() || std::fs::symlink_metadata(new).is_err() {
             failed += 1;
             continue;
         }
         if let Some(parent) = old.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        if std::fs::rename(new, old).is_err() {
+        #[cfg(windows)]
+        let r = fileops::rename_no_replace(new, old);
+        #[cfg(not(windows))]
+        let r = std::fs::rename(new, old);
+        if r.is_err() {
             failed += 1;
         }
     }
@@ -308,7 +340,15 @@ pub(crate) fn unflatten(rec: &Flattened) -> anyhow::Result<bool> {
 pub(crate) fn reflatten(rec: &Flattened) -> anyhow::Result<bool> {
     let mut failed = 0usize;
     for (old, new) in &rec.moves {
-        if new.exists() || !old.exists() || std::fs::rename(old, new).is_err() {
+        if std::fs::symlink_metadata(new).is_ok() || std::fs::symlink_metadata(old).is_err() {
+            failed += 1;
+            continue;
+        }
+        #[cfg(windows)]
+        let r = fileops::rename_no_replace(old, new);
+        #[cfg(not(windows))]
+        let r = std::fs::rename(old, new);
+        if r.is_err() {
             failed += 1;
         }
     }
@@ -901,7 +941,6 @@ impl FolderView {
     /// Deletes `paths` the way the selection is deleted (the same question first, the same Status Center work). The sidebar's
     /// folder menu uses it for the folder it was opened on (issue 53).
     pub fn delete_paths(&mut self, paths: Vec<PathBuf>, permanent: bool, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::settings::DeletePref;
         if paths.is_empty() {
             return;
         }
@@ -940,42 +979,33 @@ impl FolderView {
         // engine would ask its own "permanently delete?" instead: two different dialogs for the same thing, Discord 2026-11-23)
         // An item named like a device (`nul`: `rf_win::fileops::device_named`) has no way into the Recycle Bin either, and was not
         // deleted at all. It is deleted for good, and always asked, saying why: the user pressed Delete, not Shift+Delete.
-        let (device, permanent) = delete_batch_is_permanent(&paths, permanent, cx.global::<crate::settings::Settings>().delete_to_bin);
-        let ask = device || match cx.global::<crate::settings::Settings>().confirm_delete {
-            DeletePref::Always => true,
-            // Explorer's way: a permanent delete is asked, and one to the Recycle Bin too when the bin's "Display delete confirmation
-            // dialog" is on (issue 4356: ticked in the bin's settings, and rustyfiles deleted without a question)
-            DeletePref::PermanentOnly => permanent || rf_win::recycle_settings::windows_asks_before_recycling(),
-            DeletePref::Never => false,
-        };
+        let plan = plan_delete_batch(&paths, permanent, cx.global::<crate::settings::Settings>().delete_to_bin);
+        let ask = delete_needs_confirmation(
+            &plan,
+            cx.global::<crate::settings::Settings>().confirm_delete,
+            rf_win::recycle_settings::windows_asks_before_recycling(),
+        );
         // Total Commander's question (Settings → `tc_confirm_ops`) stands in for the app's own: the items listed, and where they go
         if self.tc_on && cx.global::<crate::settings::Settings>().tc_confirm_ops {
             let listed = paths.clone();
-            crate::tc_confirm::show_delete(&listed, permanent, move |cx| crate::status_center::delete(cx, paths.clone(), permanent), window, cx);
+            let tc_perm = !plan.permanent.is_empty();
+            let run_plan = plan.clone();
+            crate::tc_confirm::show_delete(&listed, tc_perm, move |cx| dispatch_delete_plan(cx, run_plan.clone()), window, cx);
             return;
         }
         if !ask {
-            crate::status_center::delete(cx, paths, permanent);
+            dispatch_delete_plan(cx, plan);
             return;
         }
-        let what = if paths.len() == 1 {
-            format!("\"{}\"", rf_core::history::display_name(&paths[0]))
-        } else {
-            crate::i18n::items(paths.len())
-        };
-        let (title, msg) = if permanent {
-            (t!("Kalıcı olarak silinsin mi?"), format!("{what} {}", t!("geri alınamayacak şekilde silinecek.")))
-        } else {
-            (t!("Geri dönüşüm kutusuna taşınsın mı?"), format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak.")))
-        };
-        let msg = if device { format!("{msg} {}", t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin.")) } else { msg };
+        let (title, msg) = delete_confirm_dialog_text(&plan);
+        let kind = if !plan.permanent.is_empty() { crate::prompt::Kind::Danger } else { crate::prompt::Kind::Primary };
         crate::prompt::show(
             title,
             Some(msg),
             None,
             vec![
-                crate::prompt::Button::new(t!("Sil"), if permanent { crate::prompt::Kind::Danger } else { crate::prompt::Kind::Primary }, move |_, _, cx| {
-                    crate::status_center::delete(cx, paths.clone(), permanent);
+                crate::prompt::Button::new(t!("Sil"), kind, move |_, _, cx| {
+                    dispatch_delete_plan(cx, plan.clone());
                     Ok(())
                 }),
                 crate::prompt::Button::cancel(),
@@ -2387,11 +2417,100 @@ pub(crate) fn drop_on_program(program: PathBuf, files: Vec<PathBuf>, window: &mu
     }).detach();
 }
 
-/// Determines `(has_device_named, is_permanent)` for a delete batch.
-fn delete_batch_is_permanent(paths: &[PathBuf], force_permanent: bool, delete_to_bin: bool) -> (bool, bool) {
-    let device = paths.iter().any(|p| rf_win::fileops::device_named(p));
-    let permanent = force_permanent || device || rf_win::localized::is_network(&paths[0]) || !delete_to_bin;
-    (device, permanent)
+/// Per-item classification of a delete batch so mixed selections (local + network / device)
+/// send local items to the Recycle Bin and only non-recyclable items to permanent delete.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeletePlan {
+    recycle: Vec<PathBuf>,
+    permanent: Vec<PathBuf>,
+    has_device: bool,
+}
+
+fn plan_delete_batch(paths: &[PathBuf], force_permanent: bool, delete_to_bin: bool) -> DeletePlan {
+    let mut plan = DeletePlan { recycle: Vec::new(), permanent: Vec::new(), has_device: false };
+    for p in paths {
+        let is_dev = rf_win::fileops::device_named(p);
+        if is_dev {
+            plan.has_device = true;
+            plan.permanent.push(p.clone());
+        } else if force_permanent || !delete_to_bin || rf_win::localized::is_network(p) {
+            plan.permanent.push(p.clone());
+        } else {
+            plan.recycle.push(p.clone());
+        }
+    }
+    plan
+}
+
+fn delete_needs_confirmation(plan: &DeletePlan, pref: crate::settings::DeletePref, windows_asks_bin: bool) -> bool {
+    use crate::settings::DeletePref;
+    if plan.has_device {
+        return true;
+    }
+    match pref {
+        DeletePref::Always => true,
+        DeletePref::PermanentOnly => !plan.permanent.is_empty() || windows_asks_bin,
+        DeletePref::Never => false,
+    }
+}
+
+fn delete_confirm_dialog_text(plan: &DeletePlan) -> (&'static str, String) {
+    let format_perm_names = |items: &[PathBuf]| -> String {
+        let mut names: Vec<String> = items
+            .iter()
+            .take(10)
+            .map(|p| format!("• {}", rf_core::history::display_name(p)))
+            .collect();
+        if items.len() > 10 {
+            names.push(format!("… y {} más", items.len() - 10));
+        }
+        names.join("\n")
+    };
+    let (title, mut msg) = if !plan.recycle.is_empty() && !plan.permanent.is_empty() {
+        (
+            t!("Kalıcı olarak silinsin mi?"),
+            format!(
+                "• {} archivo(s) irán a la Papelera de reciclaje.\n• {} archivo(s) se borrarán PERMANENTEMENTE (no se pueden deshacer):\n{}",
+                plan.recycle.len(),
+                plan.permanent.len(),
+                format_perm_names(&plan.permanent),
+            ),
+        )
+    } else if !plan.permanent.is_empty() {
+        let what = if plan.permanent.len() == 1 {
+            format!("\"{}\"", rf_core::history::display_name(&plan.permanent[0]))
+        } else {
+            crate::i18n::items(plan.permanent.len())
+        };
+        (
+            t!("Kalıcı olarak silinsin mi?"),
+            format!("{what} {}", t!("geri alınamayacak şekilde silinecek.")),
+        )
+    } else {
+        let what = if plan.recycle.len() == 1 {
+            format!("\"{}\"", rf_core::history::display_name(&plan.recycle[0]))
+        } else {
+            crate::i18n::items(plan.recycle.len())
+        };
+        (
+            t!("Geri dönüşüm kutusuna taşınsın mı?"),
+            format!("{what} {}", t!("geri dönüşüm kutusuna taşınacak.")),
+        )
+    };
+    if plan.has_device {
+        msg.push(' ');
+        msg.push_str(t!("An item named like a Windows device (such as \"nul\") cannot go to the Recycle Bin."));
+    }
+    (title, msg)
+}
+
+fn dispatch_delete_plan(cx: &mut App, plan: DeletePlan) {
+    if !plan.recycle.is_empty() {
+        crate::status_center::delete(cx, plan.recycle, false);
+    }
+    if !plan.permanent.is_empty() {
+        crate::status_center::delete(cx, plan.permanent, true);
+    }
 }
 
 /// The extension (with its dot) that a list hides for `e` under `ext`, preserving its original casing for rename commit.
@@ -2434,38 +2553,50 @@ mod hidden_ext_tests {
 mod delete_batch_tests {
     use std::path::PathBuf;
 
-    use super::delete_batch_is_permanent;
+    use super::{delete_confirm_dialog_text, delete_needs_confirmation, plan_delete_batch};
+    use crate::settings::DeletePref;
 
     #[test]
-    #[ignore = "BUG B-1: confirmado en Fase 2; se corrige en Fase 3"]
     fn b1_mixed_network_first_must_not_force_local_files_permanent() {
-        let paths = vec![
-            PathBuf::from(r"\\server\share\a.txt"),
-            PathBuf::from(r"C:\Temp\local.txt"),
-        ];
-        let (_device, permanent) = delete_batch_is_permanent(&paths, false, true);
-        assert!(
-            !permanent,
-            "un elemento de red en [0] no debe convertir un archivo local del mismo lote en borrado permanente"
-        );
+        let net = PathBuf::from(r"\\server\share\a.txt");
+        let local = PathBuf::from(r"C:\Temp\local.txt");
+        let plan = plan_delete_batch(&[net.clone(), local.clone()], false, true);
+        assert_eq!(plan.recycle, vec![local]);
+        assert_eq!(plan.permanent, vec![net]);
+        assert!(!plan.has_device);
+        assert!(delete_needs_confirmation(&plan, DeletePref::PermanentOnly, false));
     }
 
     #[test]
-    #[ignore = "BUG B-1: confirmado en Fase 2; se corrige en Fase 3"]
     fn b1_mixed_local_first_must_detect_network_item_cannot_recycle() {
-        let paths = vec![
-            PathBuf::from(r"C:\Temp\local.txt"),
-            PathBuf::from(r"\\server\share\a.txt"),
-        ];
-        let (_device, permanent) = delete_batch_is_permanent(&paths, false, true);
-        assert!(
-            permanent,
-            "un lote con archivo de red en [1] debe detectar que ese elemento no puede ir a la papelera"
-        );
+        let local = PathBuf::from(r"C:\Temp\local.txt");
+        let net = PathBuf::from(r"\\server\share\a.txt");
+        let plan = plan_delete_batch(&[local.clone(), net.clone()], false, true);
+        assert_eq!(plan.recycle, vec![local]);
+        assert_eq!(plan.permanent, vec![net]);
+        assert!(!plan.has_device);
+        let (_, msg) = delete_confirm_dialog_text(&plan);
+        assert!(msg.contains("1 archivo(s) irán a la Papelera"), "msg: {msg}");
+        assert!(msg.contains("a.txt"), "msg: {msg}");
     }
 
     #[test]
-    #[ignore = "BUG A-5: confirmado en Fase 2; se corrige en Fase 3"]
+    fn b1_device_named_mixed_with_local_forces_confirmation_and_names_permanent_items() {
+        let dev = PathBuf::from(r"C:\Temp\nul");
+        let local = PathBuf::from(r"C:\Temp\local.txt");
+        let plan = plan_delete_batch(&[dev.clone(), local.clone()], false, true);
+        assert_eq!(plan.recycle, vec![local]);
+        assert_eq!(plan.permanent, vec![dev]);
+        assert!(plan.has_device);
+        // Device-named items MUST always ask, even when confirm_delete == Never.
+        assert!(delete_needs_confirmation(&plan, DeletePref::Never, false));
+        let (_, msg) = delete_confirm_dialog_text(&plan);
+        assert!(msg.contains("1 archivo(s) irán a la Papelera"), "msg: {msg}");
+        assert!(msg.contains("nul"), "msg: {msg}");
+        assert!(msg.contains("Windows device"), "msg: {msg}");
+    }
+
+    #[test]
     fn a5_flatten_must_not_move_directory_junction() {
         use std::sync::Arc;
         use std::sync::atomic::AtomicBool;
