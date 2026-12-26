@@ -1,11 +1,11 @@
 <p align="center">
-  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.6.0 — Explorador de archivos ultrarrápido para Windows" width="100%">
+  <img src="docs/showcase/social-preview.png" alt="AeroFiles v0.6.0 — Explorador de archivos para Windows" width="100%">
 </p>
 
 <h1 align="center">AeroFiles</h1>
 
 <p align="center">
-  <b>Explorador de archivos ultrarrápido para Windows escrito en Rust + GPUI, con búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.</b>
+  <b>Explorador de archivos para Windows escrito en Rust + GPUI, con búsqueda profunda paralela, terminal ConPTY integrada, Aero Rename, Aero Rules Daemon, DirectLook enriquecido, 15 temas oficiales y AeroCloud multi-nube.</b>
 </p>
 
 <p align="center">
@@ -58,7 +58,7 @@
 - **Búsqueda profunda paralela (`Ctrl+Alt+F`):** búsqueda de contenido dentro de archivos y filtros naturales (`size:`, `modified:`, `content:`) con detección inteligente de SSD vs. HDD (`seek_penalty`) y cancelación en vivo.
 - **Aero Rename (Renombrado masivo):** vista previa en tiempo real (*Antes → Después*), Regex, numeración secuencial, pestaña **Limpiar** (acentos, espacios, símbolos) y exclusión individual por archivo.
 - **Terminal ConPTY integrada (``Ctrl+` ``):** panel inferior virtualizado en GPUI sincronizado con la carpeta actual y la barra inteligente de proyectos, con *coalescing* a ~16 ms y respeto al scroll manual.
-- **DirectLook enriquecido (`Espacio`):** visor tabular instantáneo para JSON/NDJSON sin doble I/O, barra de resumen en CSV/TSV, resaltado de sintaxis y metadatos de audio (título, artista, álbum, duración, bitrate).
+- **DirectLook enriquecido (`Espacio`):** visor tabular para JSON/NDJSON sin doble lectura en disco, barra de resumen en CSV/TSV, resaltado de sintaxis y metadatos de audio (título, artista, álbum, duración, bitrate).
 - **Aero Rules Daemon:** vigilancia de carpetas en tiempo real (`notify`) con *debounce* de 1.5 s, exclusión de descargas activas (`.crdownload`, `.part`, `.tmp`) y caché en memoria.
 - **Canales de actualización y gestores de paquetes:** selector de canal (**Estable / Beta / Nightly**) en *Configuración → Acerca de* con caché `ETag`, y plantillas/automatización para **WinGet** y **Scoop**.
 
@@ -72,7 +72,7 @@
 - **AeroSpaces + Aero Focus:** guarda grupos de pestañas y panel doble en `aerospaces.json` con soporte para **tema propio por espacio** (cambia automáticamente al activar el espacio).
 - **Aero Welcome + Barra inteligente de proyecto + SHA-256:** bienvenida rápida de 1 paso en el primer inicio (`OpenWelcome`), barra contextual para proyectos **Rust / Node / Python / Go / Git** (*Editor*, *Terminal*, *Sync*, *GitHub*) y botón **Copiar SHA-256** en segundo plano desde el inspector lateral.
 - **Instalador oficial + Auto-actualización en 1 clic:** `AeroFiles-Setup-x64.exe` (Inno Setup 6, por usuario, sin admin) descarga e instala silenciosamente las nuevas versiones y reabre tus pestañas guardadas desde *Configuración → Acerca de*.
-- **Velocidad Rust + GPUI:** I/O asíncrono, vista previa instantánea con **`Espacio`** (*DirectLook*), navegación de **ZIP/RAR/7z/tar/ISO**, **Paleta de comandos Git** (`Ctrl+Shift+P`), configuración limpia estilo *Files* y **49 idiomas incluidos**.
+- **Arquitectura Rust + GPUI:** I/O asíncrono, vista previa rápida con **`Espacio`** (*DirectLook*), navegación de **ZIP/RAR/7z/tar/ISO**, **Paleta de comandos Git** (`Ctrl+Shift+P`), configuración limpia estilo *Files* y **49 idiomas incluidos**.
 
 ---
 
@@ -99,25 +99,30 @@
 Mediciones reproducibles ejecutadas en compilación `--release` (`opt-level = 3`, `lto = "thin"`, `strip = true`) con `scripts/benchmark.ps1 -Runs 5` ([phase4_bench.rs](crates/rf-win/examples/phase4_bench.rs)).
 
 - **Hardware y sistema:** `AMD Ryzen 5 4600G with Radeon Graphics` (12 hilos), `16 GiB RAM`, `AMD Radeon RX 6600` (Direct3D 11.1), SSD NVMe `KINGSTON SNVS250G` (`%TEMP%`, `seek_penalty = false`), `Windows 11 Pro (build 26300)`.
-- **Método:** `1` corrida de calentamiento (*warm-up*, descartada) + `5` corridas medidas en una carpeta temporal única bajo `%TEMP%` con configuración totalmente aislada (`RUSTYFILES_CONFIG_DIR`, `APPDATA`, `LOCALAPPDATA`, `RCLONE_CONFIG`). Para apertura de carpetas se alternan las aplicaciones en cada ronda, se redimensiona la ventana a `1200×800` y se captura con `PrintWindow` hasta que la imagen permanece sin cambios durante `500 ms` (`QUIET`).
+- **Método:** `1` corrida de calentamiento (*warm-up*, descartada) + `5` corridas medidas en una carpeta temporal única bajo `%TEMP%` con la configuración de AeroFiles aislada (`RUSTYFILES_CONFIG_DIR`, `APPDATA`, `LOCALAPPDATA`, `RCLONE_CONFIG`); `explorer.exe` se ejecutó con la sesión actual de Windows. Para apertura de carpetas se alternan las aplicaciones en cada ronda, se redimensiona la ventana a `1200×800` y se captura con `PrintWindow` hasta que la imagen permanece sin cambios durante `500 ms` (`QUIET`). El tiempo reportado (**Estabilizado**) es el instante del último cambio visual detectado antes de esa espera (los `500 ms` no se suman).
 
 ### Apertura de carpeta y memoria (mediana y rango `min–max`, 5 corridas, 0 timeouts)
 
-| Escenario | Aplicación | Estabilizado (`ms`) | Primera ventana (`ms`) | Private WS (`MiB`) | Working Set (`MiB`) | CPU (`ms`) |
-|---|---|---:|---:|---:|---:|---:|
-| **Carpeta vacía** (`0` archivos) | **AeroFiles (inicio en frío)** | **306.1** (168.2–431.1) | 134.3 (118.4–139.2) | 24.0 (24.0–32.3) | 76.7 (76.3–85.2) | 359.4 (343.8–437.5) |
-| **Carpeta vacía** (`0` archivos) | **AeroFiles (en segundo plano)** | **123.3** (70.8–131.5) | 49.2 (48.6–50.8) | 23.8 (8.8–24.6) | 76.6 (35.0–77.5) | 93.8 (78.1–187.5) |
-| **Carpeta vacía** (`0` archivos) | Explorador de Windows (`explorer.exe`) | 1432.5 (1416.2–1449.3) | 489.2 (481.7–494.8) | 99.8 (79.0–102.1) | 209.4 (188.5–211.8) | 1937.5 (1765.6–2015.6) |
-| **Carpeta grande** (`10,000` archivos) | **AeroFiles (inicio en frío)** | **332.9** (281.4–414.9) | 135.2 (133.5–137.9) | 30.6 (30.5–30.6) | 86.5 (86.4–86.5) | 843.8 (765.6–890.6) |
-| **Carpeta grande** (`10,000` archivos) | **AeroFiles (en segundo plano)** | **127.3** (74.0–136.9) | 48.9 (48.6–52.8) | 14.9 (12.2–15.9) | 41.0 (38.6–48.9) | 125.0 (93.8–140.6) |
-| **Carpeta grande** (`10,000` archivos) | Explorador de Windows (`explorer.exe`) | 1598.0 (1587.8–1621.3) | 506.2 (490.7–515.3) | 104.3 (104.2–104.9) | 214.3 (214.2–214.9) | 2234.4 (2078.1–2390.6) |
+| Escenario | Aplicación | Estabilizado (`ms`) | Primera ventana (`ms`) | Private WS (`MiB`) | Working Set (`MiB`) | Private Bytes (`MiB`) | CPU (`ms`) |
+|---|---|---:|---:|---:|---:|---:|---:|
+| **Carpeta vacía** (`0` archivos) | **AeroFiles (inicio en frío)** | **206.7** (170.2–394.6) | 134.4 (133.0–145.6) | 24.1 (24.0–24.1) | 76.7 (75.9–76.8) | 50.0 (49.9–50.1) | 390.6 (375.0–453.1) |
+| **Carpeta vacía** (`0` archivos) | **AeroFiles (en segundo plano)** | **72.1** (65.4–128.6) | 48.4 (43.5–49.6) | 26.3 (8.7–26.8) | 79.2 (34.4–79.6) | 52.4 (52.1–52.9) | 156.2 (93.8–187.5) |
+| **Carpeta vacía** (`0` archivos) | Explorador de Windows (`explorer.exe`) | 1437.5 (1389.7–1465.0) | 487.7 (482.5–506.3) | 101.4 (101.1–102.9) | 211.1 (210.6–212.5) | 188.7 (188.0–189.7) | 1890.6 (1859.4–2031.2) |
+| **10,000 archivos** | **AeroFiles (inicio en frío)** | **344.4** (329.3–518.5) | 135.2 (126.6–138.9) | 30.4 (28.0–30.9) | 86.3 (84.0–86.9) | 57.3 (54.9–57.9) | 875.0 (796.9–921.9) |
+| **10,000 archivos** | **AeroFiles (en segundo plano)** | **118.6** (69.7–132.9) | 48.7 (44.2–49.2) | 14.3 (12.3–15.2) | 40.6 (39.1–42.9) | 59.9 (57.3–60.2) | 140.6 (93.8–156.2) |
+| **10,000 archivos** | Explorador de Windows (`explorer.exe`) | 1574.8 (1507.1–1589.6) | 498.7 (484.3–500.6) | 104.2 (103.8–104.6) | 214.3 (213.9–214.6) | 191.4 (191.3–191.8) | 2359.4 (2203.1–2406.2) |
+| **50,000 archivos** | **AeroFiles (inicio en frío)** | **353.4** (298.9–384.7) | 133.2 (132.0–134.3) | 42.7 (41.8–43.1) | 98.7 (97.9–99.1) | 69.7 (68.9–70.0) | 984.4 (796.9–1015.6) |
+| **50,000 archivos** | **AeroFiles (en segundo plano)** | **133.5** (129.5–138.0) | 53.9 (48.0–54.9) | 24.3 (24.2–24.7) | 50.7 (50.5–50.9) | 70.2 (70.1–70.7) | 156.2 (125.0–234.4) |
+| **50,000 archivos** | Explorador de Windows (`explorer.exe`) | 1621.1 (1587.8–1632.7) | 502.8 (497.7–510.6) | 114.0 (113.7–116.1) | 224.1 (223.7–226.2) | 201.5 (201.3–203.6) | 2703.1 (2625.0–2984.4) |
 
-### Búsqueda en carpeta de `10,000` archivos (mediana y rango `min–max`, 5 corridas tras 1 warm-up)
+### Búsqueda directa en disco (mediana y rango `min–max`, 5 corridas tras 1 warm-up)
 
-| Motor | Consulta | Tiempo (`ms`) | CPU (`ms`) | Memoria extra pico (`MiB`) | Coincidencias |
-|---|---|---:|---:|---:|---:|
-| Búsqueda por nombre (`rf_win::search`) | `"file 0042"` (10,000 entradas) | **28.4** (26.0–28.9) | — | 0.5 (0.5–0.6) | 100 |
-| Búsqueda profunda por contenido (`rf_core::deep_search`, 6 hilos en SSD) | `ext:rs,txt content:"AEROBENCH_NEEDLE_7742"` | **54.7** (52.0–59.4) | 203.1 (171.9–265.6) | 14.7 (13.1–17.5) | 50 |
+| Carpeta | Motor | Consulta | Tiempo (`ms`) | CPU (`ms`) | Memoria extra pico (`MiB`) | Coincidencias |
+|---|---|---|---:|---:|---:|---:|
+| **10,000 archivos** | Nombre (`rf_win::search`) | `"file 0042"` (`10,000` entradas) | **28.5** (25.8–29.4) | 15.6 (15.6–15.6) | 0.5 (0.5–0.6) | 100 |
+| **10,000 archivos** | Contenido (`rf_core::deep_search`, 6 hilos) | `ext:rs,txt content:"AEROBENCH_NEEDLE_7742"` | **51.0** (49.6–56.3) | 203.1 (187.5–265.6) | 13.1 (12.5–14.5) | 50 |
+| **50,000 archivos** | Nombre (`rf_win::search`) | `"file 0042"` (`50,000` entradas) | **59.7** (58.8–62.6) | 31.2 (31.2–46.9) | 0.4 (0.4–0.6) | 100 |
+| **50,000 archivos** | Contenido (`rf_core::deep_search`, 6 hilos) | `ext:rs,txt content:"AEROBENCH_NEEDLE_7742"` | **231.8** (225.4–242.8) | 1078.1 (1000.0–1140.6) | 61.5 (60.6–66.4) | 250 |
 
 ### Reproducir el benchmark
 
@@ -127,11 +132,12 @@ powershell -ExecutionPolicy Bypass -File scripts/benchmark.ps1 -Runs 5
 
 ### Limitaciones
 
-- En Windows 11 (build `26300`), al invocar `explorer.exe <carpeta>` el sistema lanzó un proceso independiente (`shared = false`), aunque en otras versiones o configuraciones de Windows puede ejecutarse dentro del proceso compartido del shell (escritorio y barra de tareas); además, el Explorador carga el runtime WinUI/XAML y extensiones del shell que no son estrictamente equivalentes a una aplicación dedicada.
-- En **AeroFiles (en segundo plano)**, Windows puede recortar (*trim*) el *Private Working Set* entre aperturas (bajando a `8.8–15.9 MiB`), mientras que los *Private Bytes* comprometidos se mantuvieron alrededor de `50 MiB` (carpeta vacía) y `55–58 MiB` (`10,000` archivos).
-- En `rf_win::search`, `GetProcessTimes` tiene granularidad de `15.625 ms`, por lo que en búsquedas muy cortas (~28 ms) el tiempo de CPU medido puede reportar `0.0–15.6 ms` y se omite como métrica principal.
+- En las 15 corridas de `explorer.exe` (`0`, `10,000` y `50,000` archivos), Windows lanzó un proceso independiente (`shared = false`) con `1` proceso por ventana; no se probó en otras versiones o configuraciones de Windows. Además, el Explorador carga componentes propios de Windows que no son equivalentes a una aplicación dedicada.
+- En **AeroFiles (en segundo plano)**, el proceso permaneció activo entre corridas (`shared = true`) y Windows recortó (*trim*) su *Private Working Set* en varias rondas (rango `8.7–26.8 MiB` en `0` archivos, `12.3–15.2 MiB` en `10,000` y `24.2–24.7 MiB` en `50,000`), mientras que los *Private Bytes* comprometidos se mantuvieron en `52.1–52.9 MiB` (`0`), `57.3–60.2 MiB` (`10,000`) y `70.1–70.7 MiB` (`50,000`).
+- `GetProcessTimes` en Windows tiene granularidad de `15.625 ms`, por lo que los tiempos de CPU de búsquedas cortas (`rf_win::search`) aparecen cuantizados en múltiplos de `15.6 ms`.
+- En `rf_core::deep_search`, el pico de memoria adicional en `50,000` archivos subió a `60.6–66.4 MiB` (frente a `12.5–14.5 MiB` en `10,000`).
 - No se comparó la búsqueda de interfaz del Explorador de Windows sobre `%TEMP%` porque depende del servicio *Windows Search*, que no indexa carpetas temporales arbitrarias de forma equivalente al escaneo directo en disco.
-- Las mediciones reflejan caché del sistema de archivos caliente (tras 1 corrida de *warm-up*) en un SSD NVMe; en discos mecánicos (HDD) o arranque en frío del sistema los tiempos absolutos serán mayores.
+- No se midieron discos mecánicos (HDD) ni arranques en frío tras reinicio del sistema; los números solo reflejan las condiciones probadas (SSD NVMe y caché caliente tras warm-up).
 
 ---
 
@@ -147,7 +153,7 @@ powershell -ExecutionPolicy Bypass -File scripts/benchmark.ps1 -Runs 5
 cargo build --profile fast -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated
 cargo build --profile fast -p rf-dialog
 
-# Compilación final con LTO completo (Releases)
+# Compilación final con LTO thin (Releases)
 cargo build --release -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated
 cargo build --release -p rf-dialog
 ```
