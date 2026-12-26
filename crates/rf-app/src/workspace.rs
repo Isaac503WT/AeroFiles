@@ -12592,9 +12592,10 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Drop", "Abre una carpeta local para copiar.".to_string(), window, cx);
                     return;
                 };
-                std::thread::spawn(move || {
-                    let (ok, err) = crate::drop_tray::copy_all_to(&items, &dest);
-                    log::info!("aero drop copy: ok={ok}, err={err}");
+                #[cfg(windows)]
+                crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Copy, items, dest, |_, cx| {
+                    crate::drop_tray::clear();
+                    cx.refresh_windows();
                 });
                 crate::prompt::notice("Aero Drop", "Copiando elementos en segundo plano…".to_string(), window, cx);
             }))
@@ -12608,10 +12609,10 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Drop", "Abre una carpeta local para mover.".to_string(), window, cx);
                     return;
                 };
-                crate::drop_tray::clear();
-                std::thread::spawn(move || {
-                    let (ok, err) = crate::drop_tray::move_all_to(&items, &dest);
-                    log::info!("aero drop move: ok={ok}, err={err}");
+                #[cfg(windows)]
+                crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Move, items, dest, |_, cx| {
+                    crate::drop_tray::clear();
+                    cx.refresh_windows();
                 });
                 crate::prompt::notice("Aero Drop", "Moviendo elementos en segundo plano…".to_string(), window, cx);
             }))
