@@ -373,12 +373,8 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                             Err(e) => log::warn!("aero profile backup failed: {e}"),
                         });
                     }))
-                    .child(button("aero-profile-restore", p, "Restaurar", move |_, _| {
-                        let r = r_restore.clone();
-                        std::thread::spawn(move || match crate::profile_sync::restore_from_remote(&r) {
-                            Ok(()) => log::info!("aero profile restored from {r}"),
-                            Err(e) => log::warn!("aero profile restore failed: {e}"),
-                        });
+                    .child(button("aero-profile-restore", p, "Restaurar", move |window, cx| {
+                        crate::profile_sync::prompt_restore(r_restore.clone(), window, cx);
                     }))
                     .into_any_element(),
             );
