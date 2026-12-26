@@ -11,6 +11,8 @@ use rf_win::fileops::Transfer;
 #[derive(Debug, Clone)]
 pub enum UndoOp {
     Renamed { from: PathBuf, to: PathBuf },
+    /// An entire bulk rename applied in one swap-safe batch (single undo/redo entry).
+    BulkRenamed { dir: PathBuf, pairs: Vec<(String, String)> },
     Created { path: PathBuf },
     /// Several items made by one command (the shortcuts of "Paste shortcut" or "Create shortcut"): one Ctrl+Z takes them all away.
     CreatedAll { paths: Vec<PathBuf> },
@@ -55,7 +57,7 @@ pub fn push(op: UndoOp) {
 /// A short name for what an operation did, for a menu entry that says what it would undo ("Geri al: Silme").
 fn label(op: &UndoOp) -> &'static str {
     match op {
-        UndoOp::Renamed { .. } => t!("Yeniden adlandırma"),
+        UndoOp::Renamed { .. } | UndoOp::BulkRenamed { .. } => t!("Yeniden adlandırma"),
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => t!("Oluşturma"),
         UndoOp::Transferred { kind: Transfer::Copy, .. } => t!("Kopyalama"),
         UndoOp::Transferred { kind: Transfer::Move, .. } => t!("Taşıma"),
@@ -141,6 +143,15 @@ fn undo_op(op: UndoOp, cx: &mut App) {
                 rf_win::fileops::rename(&to, &name)
             });
         }
+        UndoOp::BulkRenamed { dir, pairs } => {
+            let reversed: Vec<(String, String)> = pairs.into_iter().map(|(a, b)| (b, a)).collect();
+            let count = reversed.len();
+            crate::status_center::start(cx, format!("{} ({count})", t!("Geri alınıyor: yeniden adlandırma →")), move |_| {
+                let errs = crate::bulk_rename::run_plan_no_undo(&dir, &reversed);
+                anyhow::ensure!(errs.is_empty(), "{}", errs.join("\n"));
+                Ok(true)
+            });
+        }
         UndoOp::Created { path } => crate::status_center::delete_ex(cx, vec![path], false, false),
         UndoOp::CreatedAll { paths } => crate::status_center::delete_ex(cx, paths, false, false),
         UndoOp::Transferred { kind: Transfer::Copy, pairs } => {
@@ -194,6 +205,14 @@ pub fn redo(cx: &mut App) {
             let name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             crate::status_center::start(cx, format!("{} {name}", t!("Yineleniyor: yeniden adlandırma →")), move |_| {
                 rf_win::fileops::rename(&from, &name)
+            });
+        }
+        UndoOp::BulkRenamed { dir, pairs } => {
+            let count = pairs.len();
+            crate::status_center::start(cx, format!("{} ({count})", t!("Yineleniyor: yeniden adlandırma →")), move |_| {
+                let errs = crate::bulk_rename::run_plan_no_undo(&dir, &pairs);
+                anyhow::ensure!(errs.is_empty(), "{}", errs.join("\n"));
+                Ok(true)
             });
         }
         UndoOp::Created { .. } | UndoOp::CreatedAll { .. } => {}
