@@ -122,26 +122,120 @@ pub fn load() -> Arc<RuleStore> {
     arc
 }
 
+fn backup_corrupt_file(path: &Path) {
+    let ts = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let base_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "aerorules.json".to_string());
+    let Some(parent) = path.parent() else { return };
+    for attempt in 0..100u32 {
+        let bak_name = if attempt == 0 {
+            format!("{base_name}.corrupt-{ts}.bak")
+        } else {
+            format!("{base_name}.corrupt-{ts}-{attempt}.bak")
+        };
+        let bak = parent.join(bak_name);
+        if bak.exists() {
+            continue;
+        }
+        if std::fs::rename(path, &bak).is_ok() {
+            log::warn!("aerorules: corrupt config backed up to {}", bak.display());
+            return;
+        }
+        if std::fs::copy(path, &bak).is_ok() {
+            log::warn!("aerorules: corrupt config copied to {}", bak.display());
+            return;
+        }
+        break;
+    }
+}
+
+/// Atomically writes `bytes` to `path` via a unique sibling temp file, `sync_all()`, and replace rename.
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let parent = path.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new("."));
+    let base_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "tmp".to_string());
+    let pid = std::process::id();
+
+    let (tmp_path, mut file) = loop {
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let candidate = parent.join(format!(".{base_name}.{pid}.{seq}.tmp"));
+        match std::fs::OpenOptions::new().write(true).create_new(true).open(&candidate) {
+            Ok(f) => break (candidate, f),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+
+    let write_res = (|| -> std::io::Result<()> {
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+    drop(file);
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+
+    #[cfg(windows)]
+    let rename_res = {
+        use std::os::windows::ffi::OsStrExt;
+        use windows::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+        use windows::core::PCWSTR;
+        let from: Vec<u16> = tmp_path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        let to: Vec<u16> = path.as_os_str().encode_wide().chain(std::iter::once(0)).collect();
+        unsafe {
+            MoveFileExW(
+                PCWSTR(from.as_ptr()),
+                PCWSTR(to.as_ptr()),
+                MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH,
+            )
+        }
+        .map_err(|e| std::io::Error::from_raw_os_error(e.code().0 & 0xFFFF))
+    };
+    #[cfg(not(windows))]
+    let rename_res = std::fs::rename(&tmp_path, path);
+
+    if let Err(e) = rename_res {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(e);
+    }
+    Ok(())
+}
+
 fn load_from_path(path: &Path) -> RuleStore {
     if !path.is_file() {
         let defaults = RuleStore::default();
         let _ = save_to(path, &defaults);
         defaults
     } else {
-        std::fs::read_to_string(path)
+        match std::fs::read_to_string(path)
             .ok()
             .and_then(|s| serde_json::from_str::<RuleStore>(s.trim_start_matches('\u{feff}')).ok())
-            .unwrap_or_default()
+        {
+            Some(store) => store,
+            None => {
+                backup_corrupt_file(path);
+                RuleStore::default()
+            }
+        }
     }
 }
 
 pub fn save_to(path: &Path, store: &RuleStore) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(path, json)?;
+    write_atomic(path, json.as_bytes())?;
     // Keep the in-memory cache coherent when writing the active `store_path()`.
     if store_path().as_deref() == Some(path)
         && let Ok(mut guard) = cache().write()
@@ -689,23 +783,37 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "BUG M-1: confirmado en Fase 2; se corrige en Fase 3"]
     fn m1_corrupt_json_must_be_preserved_as_backup_on_load() {
         let tmp = TempDir::new("m1-corrupt");
         let cfg = tmp.root.join("aerorules.json");
         std::fs::write(&cfg, b"{ truncated json").unwrap();
         let _ = super::load_from_path(&cfg);
-        let has_backup = std::fs::read_dir(&tmp.root)
+        let backup = std::fs::read_dir(&tmp.root)
             .unwrap()
             .flatten()
-            .any(|e| {
+            .find(|e| {
                 let n = e.file_name().to_string_lossy().to_lowercase();
                 n != "aerorules.json" && (n.contains("bak") || n.contains("corrupt"))
             });
-        assert!(
-            has_backup,
-            "load_from_path debe respaldar un aerorules.json corrupto antes de descartarlo"
-        );
+        let backup = backup.expect("load_from_path debe respaldar un aerorules.json corrupto antes de descartarlo");
+        assert_eq!(std::fs::read(backup.path()).unwrap(), b"{ truncated json");
+    }
+
+    #[test]
+    fn m1_write_atomic_preserves_file_on_write() {
+        let tmp = TempDir::new("m1-atomic");
+        let cfg = tmp.root.join("aerorules.json");
+        super::write_atomic(&cfg, br#"{"v":1}"#).unwrap();
+        assert_eq!(std::fs::read(&cfg).unwrap(), br#"{"v":1}"#);
+        super::write_atomic(&cfg, br#"{"v":2}"#).unwrap();
+        assert_eq!(std::fs::read(&cfg).unwrap(), br#"{"v":2}"#);
+        // No leftover .tmp files in directory.
+        let leftover: Vec<_> = std::fs::read_dir(&tmp.root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftover.is_empty(), "write_atomic debe limpiar temporales: {leftover:?}");
     }
 
     #[test]

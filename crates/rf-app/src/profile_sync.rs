@@ -81,10 +81,7 @@ pub fn record_backup_now(remote: &str, count: usize) {
         "remote": remote,
         "files": count,
     });
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = std::fs::write(path, json.to_string());
+    let _ = crate::rules::write_atomic(&path, json.to_string().as_bytes());
 }
 
 /// Return a human-readable Spanish label for the last backup, if any.
