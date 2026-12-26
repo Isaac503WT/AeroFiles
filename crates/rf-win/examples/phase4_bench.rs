@@ -1,13 +1,14 @@
 //! Reproducible Phase 4 benchmark harness (100% isolated under `%TEMP%`).
 //!
 //! Measures:
-//! 1. Opening an empty folder (`aerobench-empty`, 0 files) and a large folder
-//!    (`aerobench-10k`, 10,000 files), plus settled memory and CPU time, using
-//!    `rf_win::bench::measure_open` (`1200x800`, `PrintWindow`, `QUIET = 500 ms`):
+//! 1. Opening an empty folder (`aerobench-empty`, 0 files), a 10,000-file folder
+//!    (`aerobench-10k`), and a 50,000-file folder (`aerobench-50k`), plus settled
+//!    memory and CPU time, using `rf_win::bench::measure_open` (`1200x800`,
+//!    `PrintWindow`, `QUIET = 500 ms`):
 //!    - AeroFiles (cold start, `RUSTYFILES_MULTI_INSTANCE=1`)
 //!    - AeroFiles (background / warm copy, `RUSTYFILES_INSTANCE=...`)
 //!    - Windows File Explorer (`C:\Windows\explorer.exe`)
-//! 2. Searching `aerobench-10k`:
+//! 2. Searching `aerobench-10k` and `aerobench-50k`:
 //!    - Filename search (`rf_win::search::search`)
 //!    - Deep content search (`rf_core::deep_search::search`, thread count tuned by `seek_penalty`)
 //!
@@ -28,8 +29,9 @@ use serde::Serialize;
 const OPEN_TIMEOUT: Duration = Duration::from_secs(45);
 const EXTS: [&str; 10] = ["txt", "rs", "md", "json", "csv", "log", "pdf", "docx", "zip", "mp3"];
 const NEEDLE: &str = "AEROBENCH_NEEDLE_7742";
-const EXPECTED_NEEDLES: usize = 50;
-const FILE_COUNT: usize = 10_000;
+const NEEDLE_EVERY: usize = 200;
+const COUNT_10K: usize = 10_000;
+const COUNT_50K: usize = 50_000;
 
 struct BenchGuard {
     root: PathBuf,
@@ -130,6 +132,7 @@ struct OpenAppSummary {
     cpu_ms: Option<Stats>,
     private_ws_mib: Option<Stats>,
     working_set_mib: Option<Stats>,
+    private_mib: Option<Stats>,
     shared_any: bool,
     timed_out_count: usize,
     error: Option<String>,
@@ -153,6 +156,8 @@ struct SearchRunSummary {
 
 #[derive(Debug, Clone, Serialize)]
 struct SearchSummary {
+    folder: String,
+    file_count: usize,
     label: String,
     threads: usize,
     runs: Vec<SearchRunSummary>,
@@ -229,16 +234,17 @@ fn write_settings(dir: &Path, run_in_background: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn populate_10k(dir: &Path) -> anyhow::Result<()> {
+fn populate_files(dir: &Path, count: usize, needle_every: usize) -> anyhow::Result<usize> {
+    anyhow::ensure!(needle_every > 0, "needle_every must be > 0");
     std::fs::create_dir_all(dir)?;
     let padding = "abcdefghijklmnopqrstuvwxyz 0123456789 aero benchmark sample line.\n".repeat(10);
     let mut needle_count = 0usize;
-    for i in 0..FILE_COUNT {
+    for i in 0..count {
         let ext = EXTS[i % EXTS.len()];
         let path = dir.join(format!("file {i:06}.{ext}"));
         let base_len = 200 + ((i * 37) % 401);
         let mut body = padding[..base_len.min(padding.len())].to_string();
-        if i % 200 == 0 {
+        if i % needle_every == 0 {
             body.push_str("\nmarker=");
             body.push_str(NEEDLE);
             body.push('\n');
@@ -246,8 +252,9 @@ fn populate_10k(dir: &Path) -> anyhow::Result<()> {
         }
         std::fs::write(path, body)?;
     }
-    anyhow::ensure!(needle_count == EXPECTED_NEEDLES, "expected {EXPECTED_NEEDLES} needles, wrote {needle_count}");
-    Ok(())
+    let expected = count.div_ceil(needle_every);
+    anyhow::ensure!(needle_count == expected, "expected {expected} needles, wrote {needle_count}");
+    Ok(needle_count)
 }
 
 fn aero_env(cfg_dir: &Path, work_dir: &Path, appdata: &Path, localappdata: &Path, rclone_conf: &Path) -> Vec<(String, String)> {
@@ -283,6 +290,7 @@ fn main() -> anyhow::Result<()> {
     let work_dir = temp_root.join("work");
     let empty_dir = work_dir.join("aerobench-empty");
     let dir_10k = work_dir.join("aerobench-10k");
+    let dir_50k = work_dir.join("aerobench-50k");
 
     std::fs::create_dir_all(&appdata)?;
     std::fs::create_dir_all(&localappdata)?;
@@ -291,8 +299,10 @@ fn main() -> anyhow::Result<()> {
     write_settings(&cfg_cold, false)?;
     write_settings(&cfg_warm, true)?;
 
-    println!("Generando {} archivos de prueba en {} ...", FILE_COUNT, dir_10k.display());
-    populate_10k(&dir_10k)?;
+    println!("Generando {} archivos de prueba en {} ...", COUNT_10K, dir_10k.display());
+    let needles_10k = populate_files(&dir_10k, COUNT_10K, NEEDLE_EVERY)?;
+    println!("Generando {} archivos de prueba en {} ...", COUNT_50K, dir_50k.display());
+    let needles_50k = populate_files(&dir_50k, COUNT_50K, NEEDLE_EVERY)?;
 
     let mach = machine(&dir_10k);
     let penalty = seek_penalty(&dir_10k);
@@ -317,7 +327,8 @@ fn main() -> anyhow::Result<()> {
 
     let folders: Vec<(&str, &Path, usize)> = vec![
         ("aerobench-empty", &empty_dir, 0),
-        ("aerobench-10k", &dir_10k, FILE_COUNT),
+        ("aerobench-10k", &dir_10k, COUNT_10K),
+        ("aerobench-50k", &dir_50k, COUNT_50K),
     ];
 
     let cancel = AtomicBool::new(false);
@@ -369,16 +380,18 @@ fn main() -> anyhow::Result<()> {
                 cpu_ms: Stats::from_values(runs.iter().map(|r| r.cpu_ms).collect()),
                 private_ws_mib: Stats::from_values(runs.iter().map(|r| r.private_ws_mib).collect()),
                 working_set_mib: Stats::from_values(runs.iter().map(|r| r.working_set_mib).collect()),
+                private_mib: Stats::from_values(runs.iter().map(|r| r.private_mib).collect()),
                 shared_any: runs.iter().any(|r| r.shared),
                 timed_out_count: runs.iter().filter(|r| r.timed_out).count(),
                 error: errors[idx].clone(),
                 runs,
             };
             println!(
-                "  -> {label}: settled={}, private_ws={}, ws={}, cpu={}, shared={}, timed_out={}",
+                "  -> {label}: settled={}, private_ws={}, ws={}, private={}, cpu={}, shared={}, timed_out={}",
                 fmt_stats(&summary.settled_ms, "ms"),
                 fmt_stats(&summary.private_ws_mib, "MiB"),
                 fmt_stats(&summary.working_set_mib, "MiB"),
+                fmt_stats(&summary.private_mib, "MiB"),
                 fmt_stats(&summary.cpu_ms, "ms"),
                 summary.shared_any,
                 summary.timed_out_count
@@ -395,80 +408,91 @@ fn main() -> anyhow::Result<()> {
 
     guard.stop_warm();
 
-    println!("\n=== Búsqueda en aerobench-10k ({FILE_COUNT} archivos) ===");
     let mut search_reports = Vec::new();
-
-    // 1. Filename search (`rf_win::search::search`)
-    let mut name_runs = Vec::new();
-    for round in 0..=args.runs {
-        let q = SearchQuery {
-            root: dir_10k.clone(),
-            pattern: "file 0042".into(),
-            include_hidden: false,
-            max_results: 50_000,
-        };
-        let mut hits = 0usize;
-        let (res, cost) = measure_in_process(|| name_search(&q, &|| false, &mut |batch| hits += batch.len()));
-        let stats = res?;
-        if round > 0 {
-            name_runs.push(SearchRunSummary {
-                ms: cost.ms,
-                cpu_ms: cost.cpu_ms,
-                extra_mib: cost.extra_mb,
-                entries_scanned: stats.entries_scanned,
-                hits,
-            });
-        }
-        let tag = if round == 0 { "warm-up".to_string() } else { format!("corrida {round}/{}", args.runs) };
-        println!("  [{tag}] nombre: {:.2} ms, cpu={:.2} ms, extra={:.2} MiB, scanned={}, hits={hits}", cost.ms, cost.cpu_ms, cost.extra_mb, stats.entries_scanned);
-    }
-    let name_summary = SearchSummary {
-        label: "Búsqueda por nombre (rf_win::search)".into(),
-        threads: 0,
-        ms: Stats::from_values(name_runs.iter().map(|r| r.ms).collect()),
-        cpu_ms: Stats::from_values(name_runs.iter().map(|r| r.cpu_ms).collect()),
-        extra_mib: Stats::from_values(name_runs.iter().map(|r| r.extra_mib).collect()),
-        hits: name_runs.last().map_or(0, |r| r.hits),
-        runs: name_runs,
-    };
-    println!("  -> {}: {}, cpu={}, extra={}", name_summary.label, fmt_stats(&name_summary.ms, "ms"), fmt_stats(&name_summary.cpu_ms, "ms"), fmt_stats(&name_summary.extra_mib, "MiB"));
-    search_reports.push(name_summary);
-
-    // 2. Deep content search (`rf_core::deep_search::search`)
     let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
     let deep_threads = recommended_threads(penalty, cpus);
-    let mut deep_runs = Vec::new();
-    for round in 0..=args.runs {
-        let mut q = DeepSearchQuery::new(dir_10k.clone(), &format!(r#"ext:rs,txt content:"{NEEDLE}""#));
-        q.respect_gitignore = false;
-        q.threads = deep_threads;
-        let mut hits = 0usize;
-        let (res, cost) = measure_in_process(|| deep_search(&q, Arc::new(AtomicBool::new(false)), |_| hits += 1));
-        let total = res.map_err(|e| anyhow::anyhow!("{e}"))?;
-        anyhow::ensure!(total == EXPECTED_NEEDLES && hits == EXPECTED_NEEDLES, "deep search found {hits}/{total}, expected {EXPECTED_NEEDLES}");
-        if round > 0 {
-            deep_runs.push(SearchRunSummary {
-                ms: cost.ms,
-                cpu_ms: cost.cpu_ms,
-                extra_mib: cost.extra_mb,
-                entries_scanned: FILE_COUNT,
-                hits,
-            });
+    let search_targets: Vec<(&str, &Path, usize, usize)> = vec![
+        ("aerobench-10k", &dir_10k, COUNT_10K, needles_10k),
+        ("aerobench-50k", &dir_50k, COUNT_50K, needles_50k),
+    ];
+
+    for (folder_name, target_dir, file_count, expected_needles) in search_targets {
+        println!("\n=== Búsqueda en {folder_name} ({file_count} archivos) ===");
+
+        // 1. Filename search (`rf_win::search::search`)
+        let mut name_runs = Vec::new();
+        for round in 0..=args.runs {
+            let q = SearchQuery {
+                root: target_dir.to_path_buf(),
+                pattern: "file 0042".into(),
+                include_hidden: false,
+                max_results: 50_000,
+            };
+            let mut hits = 0usize;
+            let (res, cost) = measure_in_process(|| name_search(&q, &|| false, &mut |batch| hits += batch.len()));
+            let stats = res?;
+            if round > 0 {
+                name_runs.push(SearchRunSummary {
+                    ms: cost.ms,
+                    cpu_ms: cost.cpu_ms,
+                    extra_mib: cost.extra_mb,
+                    entries_scanned: stats.entries_scanned,
+                    hits,
+                });
+            }
+            let tag = if round == 0 { "warm-up".to_string() } else { format!("corrida {round}/{}", args.runs) };
+            println!("  [{tag}] nombre: {:.2} ms, cpu={:.2} ms, extra={:.2} MiB, scanned={}, hits={hits}", cost.ms, cost.cpu_ms, cost.extra_mb, stats.entries_scanned);
         }
-        let tag = if round == 0 { "warm-up".to_string() } else { format!("corrida {round}/{}", args.runs) };
-        println!("  [{tag}] contenido ({deep_threads} hilos): {:.2} ms, cpu={:.2} ms, extra={:.2} MiB, hits={hits}", cost.ms, cost.cpu_ms, cost.extra_mb);
+        let name_summary = SearchSummary {
+            folder: folder_name.to_string(),
+            file_count,
+            label: "Búsqueda por nombre (rf_win::search)".into(),
+            threads: 0,
+            ms: Stats::from_values(name_runs.iter().map(|r| r.ms).collect()),
+            cpu_ms: Stats::from_values(name_runs.iter().map(|r| r.cpu_ms).collect()),
+            extra_mib: Stats::from_values(name_runs.iter().map(|r| r.extra_mib).collect()),
+            hits: name_runs.last().map_or(0, |r| r.hits),
+            runs: name_runs,
+        };
+        println!("  -> {}: {}, cpu={}, extra={}", name_summary.label, fmt_stats(&name_summary.ms, "ms"), fmt_stats(&name_summary.cpu_ms, "ms"), fmt_stats(&name_summary.extra_mib, "MiB"));
+        search_reports.push(name_summary);
+
+        // 2. Deep content search (`rf_core::deep_search::search`)
+        let mut deep_runs = Vec::new();
+        for round in 0..=args.runs {
+            let mut q = DeepSearchQuery::new(target_dir.to_path_buf(), &format!(r#"ext:rs,txt content:"{NEEDLE}""#));
+            q.respect_gitignore = false;
+            q.threads = deep_threads;
+            let mut hits = 0usize;
+            let (res, cost) = measure_in_process(|| deep_search(&q, Arc::new(AtomicBool::new(false)), |_| hits += 1));
+            let total = res.map_err(|e| anyhow::anyhow!("{e}"))?;
+            anyhow::ensure!(total == expected_needles && hits == expected_needles, "deep search in {folder_name} found {hits}/{total}, expected {expected_needles}");
+            if round > 0 {
+                deep_runs.push(SearchRunSummary {
+                    ms: cost.ms,
+                    cpu_ms: cost.cpu_ms,
+                    extra_mib: cost.extra_mb,
+                    entries_scanned: file_count,
+                    hits,
+                });
+            }
+            let tag = if round == 0 { "warm-up".to_string() } else { format!("corrida {round}/{}", args.runs) };
+            println!("  [{tag}] contenido ({deep_threads} hilos): {:.2} ms, cpu={:.2} ms, extra={:.2} MiB, hits={hits}", cost.ms, cost.cpu_ms, cost.extra_mb);
+        }
+        let deep_summary = SearchSummary {
+            folder: folder_name.to_string(),
+            file_count,
+            label: "Búsqueda profunda por contenido (rf_core::deep_search)".into(),
+            threads: deep_threads,
+            ms: Stats::from_values(deep_runs.iter().map(|r| r.ms).collect()),
+            cpu_ms: Stats::from_values(deep_runs.iter().map(|r| r.cpu_ms).collect()),
+            extra_mib: Stats::from_values(deep_runs.iter().map(|r| r.extra_mib).collect()),
+            hits: deep_runs.last().map_or(0, |r| r.hits),
+            runs: deep_runs,
+        };
+        println!("  -> {}: {}, cpu={}, extra={}", deep_summary.label, fmt_stats(&deep_summary.ms, "ms"), fmt_stats(&deep_summary.cpu_ms, "ms"), fmt_stats(&deep_summary.extra_mib, "MiB"));
+        search_reports.push(deep_summary);
     }
-    let deep_summary = SearchSummary {
-        label: "Búsqueda profunda por contenido (rf_core::deep_search)".into(),
-        threads: deep_threads,
-        ms: Stats::from_values(deep_runs.iter().map(|r| r.ms).collect()),
-        cpu_ms: Stats::from_values(deep_runs.iter().map(|r| r.cpu_ms).collect()),
-        extra_mib: Stats::from_values(deep_runs.iter().map(|r| r.extra_mib).collect()),
-        hits: deep_runs.last().map_or(0, |r| r.hits),
-        runs: deep_runs,
-    };
-    println!("  -> {}: {}, cpu={}, extra={}", deep_summary.label, fmt_stats(&deep_summary.ms, "ms"), fmt_stats(&deep_summary.cpu_ms, "ms"), fmt_stats(&deep_summary.extra_mib, "MiB"));
-    search_reports.push(deep_summary);
 
     let report = BenchmarkReport {
         runs: args.runs,
