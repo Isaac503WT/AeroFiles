@@ -94,6 +94,47 @@
 
 ---
 
+## Rendimiento (Benchmarks medidos)
+
+Mediciones reproducibles ejecutadas en compilación `--release` (`opt-level = 3`, `lto = "thin"`, `strip = true`) con `scripts/benchmark.ps1 -Runs 5` ([phase4_bench.rs](crates/rf-win/examples/phase4_bench.rs)).
+
+- **Hardware y sistema:** `AMD Ryzen 5 4600G with Radeon Graphics` (12 hilos), `16 GiB RAM`, `AMD Radeon RX 6600` (Direct3D 11.1), SSD NVMe `KINGSTON SNVS250G` (`%TEMP%`, `seek_penalty = false`), `Windows 11 Pro (build 26300)`.
+- **Método:** `1` corrida de calentamiento (*warm-up*, descartada) + `5` corridas medidas en una carpeta temporal única bajo `%TEMP%` con configuración totalmente aislada (`RUSTYFILES_CONFIG_DIR`, `APPDATA`, `LOCALAPPDATA`, `RCLONE_CONFIG`). Para apertura de carpetas se alternan las aplicaciones en cada ronda, se redimensiona la ventana a `1200×800` y se captura con `PrintWindow` hasta que la imagen permanece sin cambios durante `500 ms` (`QUIET`).
+
+### Apertura de carpeta y memoria (mediana y rango `min–max`, 5 corridas, 0 timeouts)
+
+| Escenario | Aplicación | Estabilizado (`ms`) | Primera ventana (`ms`) | Private WS (`MiB`) | Working Set (`MiB`) | CPU (`ms`) |
+|---|---|---:|---:|---:|---:|---:|
+| **Carpeta vacía** (`0` archivos) | **AeroFiles (inicio en frío)** | **306.1** (168.2–431.1) | 134.3 (118.4–139.2) | 24.0 (24.0–32.3) | 76.7 (76.3–85.2) | 359.4 (343.8–437.5) |
+| **Carpeta vacía** (`0` archivos) | **AeroFiles (en segundo plano)** | **123.3** (70.8–131.5) | 49.2 (48.6–50.8) | 23.8 (8.8–24.6) | 76.6 (35.0–77.5) | 93.8 (78.1–187.5) |
+| **Carpeta vacía** (`0` archivos) | Explorador de Windows (`explorer.exe`) | 1432.5 (1416.2–1449.3) | 489.2 (481.7–494.8) | 99.8 (79.0–102.1) | 209.4 (188.5–211.8) | 1937.5 (1765.6–2015.6) |
+| **Carpeta grande** (`10,000` archivos) | **AeroFiles (inicio en frío)** | **332.9** (281.4–414.9) | 135.2 (133.5–137.9) | 30.6 (30.5–30.6) | 86.5 (86.4–86.5) | 843.8 (765.6–890.6) |
+| **Carpeta grande** (`10,000` archivos) | **AeroFiles (en segundo plano)** | **127.3** (74.0–136.9) | 48.9 (48.6–52.8) | 14.9 (12.2–15.9) | 41.0 (38.6–48.9) | 125.0 (93.8–140.6) |
+| **Carpeta grande** (`10,000` archivos) | Explorador de Windows (`explorer.exe`) | 1598.0 (1587.8–1621.3) | 506.2 (490.7–515.3) | 104.3 (104.2–104.9) | 214.3 (214.2–214.9) | 2234.4 (2078.1–2390.6) |
+
+### Búsqueda en carpeta de `10,000` archivos (mediana y rango `min–max`, 5 corridas tras 1 warm-up)
+
+| Motor | Consulta | Tiempo (`ms`) | CPU (`ms`) | Memoria extra pico (`MiB`) | Coincidencias |
+|---|---|---:|---:|---:|---:|
+| Búsqueda por nombre (`rf_win::search`) | `"file 0042"` (10,000 entradas) | **28.4** (26.0–28.9) | — | 0.5 (0.5–0.6) | 100 |
+| Búsqueda profunda por contenido (`rf_core::deep_search`, 6 hilos en SSD) | `ext:rs,txt content:"AEROBENCH_NEEDLE_7742"` | **54.7** (52.0–59.4) | 203.1 (171.9–265.6) | 14.7 (13.1–17.5) | 50 |
+
+### Reproducir el benchmark
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/benchmark.ps1 -Runs 5
+```
+
+### Limitaciones
+
+- En Windows 11 (build `26300`), al invocar `explorer.exe <carpeta>` el sistema lanzó un proceso independiente (`shared = false`), aunque en otras versiones o configuraciones de Windows puede ejecutarse dentro del proceso compartido del shell (escritorio y barra de tareas); además, el Explorador carga el runtime WinUI/XAML y extensiones del shell que no son estrictamente equivalentes a una aplicación dedicada.
+- En **AeroFiles (en segundo plano)**, Windows puede recortar (*trim*) el *Private Working Set* entre aperturas (bajando a `8.8–15.9 MiB`), mientras que los *Private Bytes* comprometidos se mantuvieron alrededor de `50 MiB` (carpeta vacía) y `55–58 MiB` (`10,000` archivos).
+- En `rf_win::search`, `GetProcessTimes` tiene granularidad de `15.625 ms`, por lo que en búsquedas muy cortas (~28 ms) el tiempo de CPU medido puede reportar `0.0–15.6 ms` y se omite como métrica principal.
+- No se comparó la búsqueda de interfaz del Explorador de Windows sobre `%TEMP%` porque depende del servicio *Windows Search*, que no indexa carpetas temporales arbitrarias de forma equivalente al escaneo directo en disco.
+- Las mediciones reflejan caché del sistema de archivos caliente (tras 1 corrida de *warm-up*) en un SSD NVMe; en discos mecánicos (HDD) o arranque en frío del sistema los tiempos absolutos serán mayores.
+
+---
+
 ## Compilar desde código fuente
 
 ### Requisitos
@@ -110,6 +151,8 @@ cargo build --profile fast -p rf-dialog
 cargo build --release -p rf-app --bin rustyfiles -p rf-launcher --bin directlook -p rf-elevate --bin rustyfiles-elevated
 cargo build --release -p rf-dialog
 ```
+
+> Fallos pendientes conocidos del job no bloqueante `rustdecoder` en CI: ver [docs/known-issues.md](docs/known-issues.md).
 
 ---
 
