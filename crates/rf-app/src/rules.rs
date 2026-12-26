@@ -101,25 +101,29 @@ pub fn invalidate_cache() {
     }
 }
 
+fn load_cached_for(path: &Path) -> Arc<RuleStore> {
+    if let Ok(guard) = cache().read() {
+        if let Some((cached_path, store)) = guard.as_ref()
+            && cached_path == path
+        {
+            return Arc::clone(store);
+        }
+    }
+    let loaded = load_from_path(path);
+    let arc = Arc::new(loaded);
+    if let Ok(mut guard) = cache().write() {
+        *guard = Some((path.to_path_buf(), Arc::clone(&arc)));
+    }
+    arc
+}
+
 /// Returns the cached `RuleStore` for the active `store_path()` (respecting `.aerofiles-portable`),
 /// reading from disk only on first access or after invalidation.
 pub fn load() -> Arc<RuleStore> {
     let Some(path) = store_path() else {
         return Arc::new(RuleStore::default());
     };
-    if let Ok(guard) = cache().read() {
-        if let Some((cached_path, store)) = guard.as_ref()
-            && cached_path == &path
-        {
-            return Arc::clone(store);
-        }
-    }
-    let loaded = load_from_path(&path);
-    let arc = Arc::new(loaded);
-    if let Ok(mut guard) = cache().write() {
-        *guard = Some((path, Arc::clone(&arc)));
-    }
-    arc
+    load_cached_for(&path)
 }
 
 fn backup_corrupt_file(path: &Path) {
@@ -653,12 +657,14 @@ mod tests {
     #[test]
     fn load_returns_cached_arc_until_invalidated() {
         use std::sync::Arc;
+        let tmp = TempDir::new("cache-test");
+        let cfg = tmp.root.join("aerorules.json");
         super::invalidate_cache();
-        let first = super::load();
-        let second = super::load();
+        let first = super::load_cached_for(&cfg);
+        let second = super::load_cached_for(&cfg);
         assert!(Arc::ptr_eq(&first, &second), "consecutive loads must reuse cached Arc");
         super::invalidate_cache();
-        let third = super::load();
+        let third = super::load_cached_for(&cfg);
         assert!(!Arc::ptr_eq(&first, &third), "invalidation must force fresh load");
     }
 
