@@ -146,40 +146,90 @@ pub fn restore_from_remote(remote: &str) -> Result<Option<PathBuf>, String> {
     Ok(backup_dir)
 }
 
+/// Resolve the selected remote name from `remotes` using index `idx`.
+pub fn resolve_selected_remote(remotes: &[String], idx: usize) -> Option<&str> {
+    remotes.get(idx).map(String::as_str)
+}
+
+/// Build the Spanish confirmation message for restoring Aero Profile, naming the remote(s) explicitly.
+pub fn restore_confirm_message(remotes: &[String]) -> String {
+    let files = PROFILE_FILES.join(", ");
+    match remotes {
+        [] => "Conecta una nube en AeroCloud primero.".to_string(),
+        [single] => format!(
+            "Se restaurarán únicamente estos archivos desde «{single}:{REMOTE_FOLDER}»:\n\n• {files}\n\nSe guardará primero un respaldo local automático en profile-backups/."
+        ),
+        many => {
+            let list = many.join(", ");
+            format!(
+                "Elige arriba el remoto desde el cual restaurar ({list}):\n\n• {files}\n\nSe descargará de <remoto>:{REMOTE_FOLDER} y se guardará primero un respaldo local automático en profile-backups/."
+            )
+        }
+    }
+}
+
 /// Shows a confirmation dialog before restoring profile files from `remote` and surfaces outcome notices.
 pub fn prompt_restore(remote: String, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
-    let files = PROFILE_FILES.join(", ");
-    let msg = format!(
-        "Se descargarán únicamente estos archivos desde {remote}:{REMOTE_FOLDER}:\n\n• {files}\n\nSe guardará primero un respaldo local automático en profile-backups/."
-    );
+    prompt_restore_from_remotes(vec![remote], window, cx);
+}
+
+/// Shows a confirmation dialog naming the remote (or letting the user pick one when multiple exist).
+pub fn prompt_restore_from_remotes(remotes: Vec<String>, window: &mut gpui_kit::Window, cx: &mut gpui_kit::App) {
+    use gpui_kit::SharedString;
+    if remotes.is_empty() {
+        crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
+        return;
+    }
+    let msg = restore_confirm_message(&remotes);
+    let selected = std::rc::Rc::new(std::cell::Cell::new(0usize));
+    let choices = if remotes.len() > 1 {
+        vec![crate::prompt::Choice {
+            label: format!("Remoto de AeroCloud (:{REMOTE_FOLDER})").into(),
+            options: remotes.iter().map(|r| SharedString::from(r.clone())).collect(),
+            selected: selected.clone(),
+        }]
+    } else {
+        Vec::new()
+    };
     let handle = window.window_handle();
-    crate::prompt::show(
+    let pick_list = remotes;
+    let pick_cell = selected;
+    crate::prompt::show_with(
         "¿Restaurar perfil desde la nube?",
         Some(msg),
         None,
+        choices,
         vec![
             crate::prompt::Button::new("Restaurar", crate::prompt::Kind::Danger, move |_, _, cx| {
-                let r = remote.clone();
+                let Some(chosen) = resolve_selected_remote(&pick_list, pick_cell.get()).map(ToOwned::to_owned) else {
+                    return Err("Selecciona un remoto válido.".to_string());
+                };
                 let h = handle;
-                let task = cx.background_executor().spawn(async move { restore_from_remote(&r) });
+                let task = cx.background_executor().spawn(async move {
+                    let res = restore_from_remote(&chosen);
+                    (chosen, res)
+                });
                 cx.spawn(async move |cx| {
-                    let res = task.await;
+                    let (remote_name, res) = task.await;
                     let _ = h.update(cx, |_, window, cx| match res {
                         Ok(Some(bak)) => crate::prompt::notice(
                             "Aero Profile",
-                            format!("Perfil restaurado correctamente. Respaldo previo guardado en:\n{}", bak.display()),
+                            format!(
+                                "Perfil restaurado correctamente desde «{remote_name}:{REMOTE_FOLDER}».\n\nRespaldo previo guardado en:\n{}",
+                                bak.display()
+                            ),
                             window,
                             cx,
                         ),
                         Ok(None) => crate::prompt::notice(
                             "Aero Profile",
-                            "Perfil restaurado correctamente.".to_string(),
+                            format!("Perfil restaurado correctamente desde «{remote_name}:{REMOTE_FOLDER}»."),
                             window,
                             cx,
                         ),
                         Err(e) => crate::prompt::notice(
                             "Aero Profile",
-                            format!("No se pudo restaurar el perfil: {e}"),
+                            format!("No se pudo restaurar el perfil desde «{remote_name}:{REMOTE_FOLDER}»: {e}"),
                             window,
                             cx,
                         ),
@@ -252,5 +302,22 @@ mod tests {
         assert_eq!(std::fs::read(backup.join("settings.toml")).unwrap(), b"theme = 'aero'");
         assert_eq!(std::fs::read(backup.join("aerorules.json")).unwrap(), b"{\"rules\":[]}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_confirm_mentions_remote_and_supports_multi_remote_selection() {
+        let single = vec!["gdrive".to_string()];
+        let msg_single = super::restore_confirm_message(&single);
+        assert!(msg_single.contains("gdrive:AeroFiles-Profile"), "msg: {msg_single}");
+        assert!(msg_single.contains("profile-backups/"), "msg: {msg_single}");
+        assert_eq!(super::resolve_selected_remote(&single, 0), Some("gdrive"));
+        assert_eq!(super::resolve_selected_remote(&single, 1), None);
+
+        let multi = vec!["fakefail".to_string(), "fakelocal".to_string()];
+        let msg_multi = super::restore_confirm_message(&multi);
+        assert!(msg_multi.contains("fakefail"), "msg: {msg_multi}");
+        assert!(msg_multi.contains("fakelocal"), "msg: {msg_multi}");
+        assert!(msg_multi.contains("AeroFiles-Profile"), "msg: {msg_multi}");
+        assert_eq!(super::resolve_selected_remote(&multi, 1), Some("fakelocal"));
     }
 }

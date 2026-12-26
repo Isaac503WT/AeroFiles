@@ -12649,12 +12649,8 @@ impl Render for Workspace {
                 crate::prompt::notice("Aero Profile", format!("Respaldando perfil en {}…", first.name), window, cx);
             }))
             .on_action(cx.listener(|_, _: &RestoreProfileFromCloud, window, cx| {
-                let remotes = crate::gdrive::list_all_remotes();
-                let Some(first) = remotes.into_iter().next() else {
-                    crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
-                    return;
-                };
-                crate::profile_sync::prompt_restore(first.name, window, cx);
+                let names: Vec<String> = crate::gdrive::list_all_remotes().into_iter().map(|r| r.name).collect();
+                crate::profile_sync::prompt_restore_from_remotes(names, window, cx);
             }))
             .on_action(cx.listener(|this, _: &CompareDualPanes, window, cx| {
                 let tab = &this.tabs[this.active];
