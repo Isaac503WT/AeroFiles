@@ -733,7 +733,13 @@ fn run_job_inner(j: &Job, run: &Run) -> windows::core::Result<()> {
             if !j.resume {
                 let _ = std::fs::remove_file(&tmp);
             }
-            copy_or_resume(j, &tmp, run)?;
+            if let Err(e) = copy_or_resume(j, &tmp, run) {
+                // Remove partial temp file when the user explicitly cancels; keep it on unexpected crash so `resume()` can continue.
+                if run.cancelled() {
+                    let _ = std::fs::remove_file(&tmp);
+                }
+                return Err(e);
+            }
             drop_wsl_zone(&tmp);
             move_into_place(&tmp, &j.dst, true).inspect_err(|_| {
                 let _ = std::fs::remove_file(&tmp);
@@ -2349,5 +2355,45 @@ mod tests {
             |_| NoRoom::Retry
         ));
         assert_eq!(checks.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn m2_cancelled_replace_cleans_up_rfpart_and_keeps_original() {
+        let base = base("fastcopy-m2-cancel-rfpart");
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let src = base.join("src.bin");
+        let dst = base.join("dst.bin");
+        std::fs::write(&src, vec![b'N'; 64 * 1024]).unwrap();
+        std::fs::write(&dst, b"original-content").unwrap();
+
+        let t = tracker();
+        t.cancel.store(true, Ordering::Relaxed);
+        let run = Run {
+            tracker: &t,
+            tag: "m2tag".to_string(),
+            restartable: false,
+            total: 64 * 1024,
+            done: AtomicU64::new(0),
+            cancel: AtomicI32::new(0),
+            clock: Mutex::new((Instant::now(), 0)),
+            last_report: Mutex::new(Instant::now()),
+        };
+        let tmp = part_name(&dst, &run.tag);
+        std::fs::write(&tmp, b"partial-leftover").unwrap();
+
+        let job = Job {
+            src: src.clone(),
+            dst: dst.clone(),
+            size: 64 * 1024,
+            op: Op::Copy,
+            replace: true,
+            resume: true,
+        };
+        let res = run_job_inner(&job, &run);
+        assert!(res.is_err(), "cancelled replace copy must return Err");
+        assert!(!tmp.exists(), "cancelled replace copy must delete orphaned .rfpart file");
+        assert_eq!(std::fs::read(&dst).unwrap(), b"original-content");
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
