@@ -315,6 +315,19 @@ pub fn zip_all_to(items: &[PathBuf], dest_dir: &Path) -> Result<PathBuf, String>
     Ok(target)
 }
 
+/// Validates that Aero Drop items can be copied/moved into `dest` before starting a transfer or showing a progress notice.
+pub fn validate_transfer_target(items: &[PathBuf], dest: &Path) -> Result<(), String> {
+    if items.is_empty() {
+        return Err("La bandeja está vacía.".to_string());
+    }
+    if !dest.is_dir() {
+        return Err("Abre una carpeta local válida.".to_string());
+    }
+    #[cfg(windows)]
+    rf_win::fileops::refuse_into_own_folder(items, dest).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 /// Floating bottom-right Aero Drop 2.0 pill + expandable item drawer.
 pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyElement> {
     let (open, items) = snapshot();
@@ -454,9 +467,13 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
                                     .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).text_color(p.text).child(label)),
                             )
                             .when_some(copy_dest, |d, target| {
-                                d.child(action_btn("aero-drop-pill-copy", "Copiar", true).on_click(move |_, _, cx| {
+                                d.child(action_btn("aero-drop-pill-copy", "Copiar", true).on_click(move |_, window, cx| {
                                     let list = copy_items.clone();
                                     let dst = target.clone();
+                                    if let Err(msg) = validate_transfer_target(&list, &dst) {
+                                        crate::prompt::notice("Aero Drop", msg, window, cx);
+                                        return;
+                                    }
                                     #[cfg(windows)]
                                     crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Copy, list, dst, |_, cx| {
                                         clear();
@@ -469,9 +486,13 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
                                 }))
                             })
                             .when_some(move_dest, |d, target| {
-                                d.child(action_btn("aero-drop-pill-move", "Mover", false).on_click(move |_, _, cx| {
+                                d.child(action_btn("aero-drop-pill-move", "Mover", false).on_click(move |_, window, cx| {
                                     let list = move_items.clone();
                                     let dst = target.clone();
+                                    if let Err(msg) = validate_transfer_target(&list, &dst) {
+                                        crate::prompt::notice("Aero Drop", msg, window, cx);
+                                        return;
+                                    }
                                     #[cfg(windows)]
                                     crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Move, list, dst, |_, cx| {
                                         clear();
@@ -640,5 +661,20 @@ mod tests {
         let (ok, err) = copy_all_to(std::slice::from_ref(&src), &sub);
         assert_eq!((ok, err), (0, 1));
         assert!(!sub.join("folder").exists());
+    }
+
+    #[test]
+    fn validate_transfer_target_rejects_folder_into_itself() {
+        let tmp = TempDir::new("1c-validate");
+        let src = tmp.0.join("folder");
+        let sub = src.join("sub");
+        let other = tmp.0.join("other");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+
+        assert!(super::validate_transfer_target(std::slice::from_ref(&src), &src).is_err());
+        assert!(super::validate_transfer_target(std::slice::from_ref(&src), &sub).is_err());
+        assert!(super::validate_transfer_target(&[], &other).is_err());
+        assert!(super::validate_transfer_target(std::slice::from_ref(&src), &other).is_ok());
     }
 }

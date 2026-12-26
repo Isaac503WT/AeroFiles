@@ -12592,6 +12592,10 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Drop", "Abre una carpeta local para copiar.".to_string(), window, cx);
                     return;
                 };
+                if let Err(msg) = crate::drop_tray::validate_transfer_target(&items, &dest) {
+                    crate::prompt::notice("Aero Drop", msg, window, cx);
+                    return;
+                }
                 #[cfg(windows)]
                 crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Copy, items, dest, |_, cx| {
                     crate::drop_tray::clear();
@@ -12609,6 +12613,10 @@ impl Render for Workspace {
                     crate::prompt::notice("Aero Drop", "Abre una carpeta local para mover.".to_string(), window, cx);
                     return;
                 };
+                if let Err(msg) = crate::drop_tray::validate_transfer_target(&items, &dest) {
+                    crate::prompt::notice("Aero Drop", msg, window, cx);
+                    return;
+                }
                 #[cfg(windows)]
                 crate::status_center::transfer_then(cx, rf_win::fileops::Transfer::Move, items, dest, |_, cx| {
                     crate::drop_tray::clear();
