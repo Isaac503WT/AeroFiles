@@ -627,6 +627,31 @@ pub fn connect_wizard() {
     connect_provider_wizard("drive", "gdrive", "Google Drive");
 }
 
+static MOUNTED_PIDS: OnceLock<std::sync::Mutex<Vec<u32>>> = OnceLock::new();
+
+fn mounted_pids_store() -> &'static std::sync::Mutex<Vec<u32>> {
+    MOUNTED_PIDS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+fn register_mounted_pid(pid: u32) {
+    let mut guard = mounted_pids_store().lock().unwrap_or_else(|e| e.into_inner());
+    if !guard.contains(&pid) {
+        guard.push(pid);
+    }
+}
+
+fn take_mounted_pids() -> Vec<u32> {
+    let mut guard = mounted_pids_store().lock().unwrap_or_else(|e| e.into_inner());
+    std::mem::take(&mut *guard)
+}
+
+/// Builds `taskkill.exe` argument lists targeting ONLY explicit tracked PIDs (never `/IM rclone.exe` or `/F`).
+fn unmount_command_args(pids: &[u32]) -> Vec<Vec<String>> {
+    pids.iter()
+        .map(|pid| vec!["/PID".to_string(), pid.to_string()])
+        .collect()
+}
+
 /// Mount `remote` on a free drive letter (prefers `G:`) with a custom volume label.
 pub fn mount_remote_with_label(remote: String, volname: String) {
     let Some(exe) = rclone_exe() else { return };
@@ -644,8 +669,9 @@ pub fn mount_remote_with_label(remote: String, volname: String) {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
-        if let Err(e) = cmd.spawn() {
-            log::warn!("aerocloud mount failed for {remote}: {e:#}");
+        match cmd.spawn() {
+            Ok(child) => register_mounted_pid(child.id()),
+            Err(e) => log::warn!("aerocloud mount failed for {remote}: {e:#}"),
         }
     });
 }
@@ -725,16 +751,23 @@ pub fn show_menu(pos: Point<Pixels>, window: &mut Window, cx: &mut App) {
     .detach();
 }
 
-/// Stop running `rclone mount` processes so mounted cloud letters disconnect cleanly.
+/// Stop only `rclone mount` processes spawned by AeroFiles (never kills unrelated `rclone.exe` processes).
 pub fn unmount_rclone() {
     #[cfg(windows)]
     std::thread::spawn(|| {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("taskkill.exe")
-            .args(["/IM", "rclone.exe", "/F"])
-            .creation_flags(CREATE_NO_WINDOW)
-            .output();
+        let pids = take_mounted_pids();
+        if pids.is_empty() {
+            log::info!("aerocloud: no tracked rclone mount PIDs to stop");
+            return;
+        }
+        for args in unmount_command_args(&pids) {
+            let _ = std::process::Command::new("taskkill.exe")
+                .args(&args)
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
     });
 }
 
@@ -909,5 +942,19 @@ mod tests {
         let args = super::autostart_rclone_args("my_drive-1", 'g', "Google Drive $(whoami)").unwrap();
         assert_eq!(args, "mount my_drive-1: G: --vfs-cache-mode writes --volname \"Google Drive whoami\"");
         assert!(!args.to_ascii_lowercase().contains("powershell"));
+    }
+
+    #[test]
+    fn a2_unmount_targets_only_tracked_pids_never_image_name() {
+        let cmds = super::unmount_command_args(&[4242, 7777]);
+        assert_eq!(cmds.len(), 2);
+        assert_eq!(cmds[0], vec!["/PID", "4242"]);
+        assert_eq!(cmds[1], vec!["/PID", "7777"]);
+        for args in &cmds {
+            assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("/IM")));
+            assert!(!args.iter().any(|a| a.eq_ignore_ascii_case("/F")));
+            assert!(!args.iter().any(|a| a.to_ascii_lowercase().contains("rclone")));
+        }
+        assert!(super::unmount_command_args(&[]).is_empty());
     }
 }
