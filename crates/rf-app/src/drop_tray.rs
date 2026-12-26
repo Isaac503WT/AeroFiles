@@ -338,7 +338,7 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
     let move_items = items.clone();
     let zip_items = items.clone();
     let cloud_items = items.clone();
-    let first_remote = crate::gdrive::list_all_remotes().into_iter().next().map(|r| r.name);
+    let first_remote = crate::gdrive::cached_first_remote();
 
     let action_btn = |id: &'static str, text: &'static str, accent: bool| {
         div()
@@ -496,14 +496,12 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
                                 }))
                             })
                             .when_some(first_remote, |d, remote| {
-                                d.child(action_btn("aero-drop-pill-cloud", "Nube", false).on_click(move |_, _, cx| {
+                                d.child(action_btn("aero-drop-pill-cloud", "Nube", false).on_click(move |_, window, cx| {
                                     let list = cloud_items.clone();
                                     let r = remote.clone();
-                                    std::thread::spawn(move || {
-                                        for src in list {
-                                            crate::gdrive::copy_to_remote(src, r.clone());
-                                        }
-                                    });
+                                    for src in list {
+                                        crate::gdrive::copy_to_remote_in_window(src, r.clone(), window, cx);
+                                    }
                                     clear();
                                     cx.refresh_windows();
                                 }))

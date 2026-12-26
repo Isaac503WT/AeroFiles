@@ -649,17 +649,41 @@ pub fn copy_to_remote(source: PathBuf, remote: String) {
 
 /// Cached list of configured remote names for fast context menu rendering without blocking UI.
 static REMOTES_MENU_CACHE: OnceLock<std::sync::Mutex<Option<Vec<CloudRemote>>>> = OnceLock::new();
+static REMOTES_MENU_LOADING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+fn ensure_remotes_cache_async() {
+    use std::sync::atomic::Ordering::SeqCst;
+    if REMOTES_MENU_LOADING.swap(true, SeqCst) {
+        return;
+    }
+    std::thread::spawn(|| {
+        let list = list_all_remotes();
+        let cache = REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
+        REMOTES_MENU_LOADING.store(false, SeqCst);
+    });
+}
+
+/// Returns the first cached remote name without blocking the UI thread.
+/// Triggers at most one background refresh when the cache has not been populated yet.
+pub fn cached_first_remote() -> Option<String> {
+    let cache = REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+    let snapshot = cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    match snapshot {
+        Some(list) => list.into_iter().next().map(|r| r.name),
+        None => {
+            ensure_remotes_cache_async();
+            None
+        }
+    }
+}
 
 /// Build "Enviar a AeroCloud…" submenu items when local files/folders are right-clicked.
 pub fn send_to_cloud_items(sources: Vec<PathBuf>) -> Vec<Item> {
     let cache = REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
     let snapshot = cache.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if snapshot.is_none() {
-        std::thread::spawn(|| {
-            let list = list_all_remotes();
-            let cache = REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
-            *cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(list);
-        });
+        ensure_remotes_cache_async();
     }
     let remotes = snapshot.unwrap_or_default();
     if remotes.is_empty() {
@@ -1258,5 +1282,18 @@ mod tests {
             assert!(!args.iter().any(|a| a.to_ascii_lowercase().contains("rclone")));
         }
         assert!(super::unmount_command_args(&[]).is_empty());
+    }
+
+    #[test]
+    fn m5_cached_first_remote_never_blocks_when_cache_populated() {
+        let cache = super::REMOTES_MENU_CACHE.get_or_init(|| std::sync::Mutex::new(None));
+        let prev = cache.lock().unwrap().clone();
+        *cache.lock().unwrap() = Some(vec![super::CloudRemote {
+            name: "cached-drive".to_string(),
+            kind: "drive".to_string(),
+        }]);
+        let got = super::cached_first_remote();
+        *cache.lock().unwrap() = prev;
+        assert_eq!(got.as_deref(), Some("cached-drive"));
     }
 }

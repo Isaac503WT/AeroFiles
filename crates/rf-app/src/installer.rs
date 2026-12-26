@@ -199,6 +199,16 @@ fn any_important(releases: &[(String, String)], current: &str, target: &str) -> 
 /// The waiting version whose release notes were already read by [`learn_importance`].
 static IMPORTANCE_LEARNED: Mutex<Option<String>> = Mutex::new(None);
 
+/// Shared HTTPS agent using the Windows platform certificate verifier for GitHub API calls.
+fn github_api_agent(timeout: Duration) -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(timeout))
+        .http_status_as_error(false)
+        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
+        .build()
+        .into()
+}
+
 /// Reads the latest releases' notes from GitHub and remembers whether the update to `target` is an important one. One request, only
 /// when an update was downloaded; on any failure the update is an ordinary one. Blocking. The same waiting version is asked about
 /// once. Every check used to spend one more GitHub call on notes it had already read (issue 3701).
@@ -206,7 +216,7 @@ fn learn_importance(target: &str) {
     if IMPORTANCE_LEARNED.lock().unwrap_or_else(|p| p.into_inner()).as_deref() == Some(target) {
         return;
     }
-    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(8))).http_status_as_error(false).build().into();
+    let agent = github_api_agent(Duration::from_secs(8));
     let api = REPO.replace("https://github.com/", "https://api.github.com/repos/") + "/releases?per_page=15";
     let answer = agent
         .get(api)
@@ -246,6 +256,7 @@ static PORTABLE_RELEASE_TAG: Mutex<Option<String>> = Mutex::new(None);
 pub const UPDATE_SIGNING_PUBLIC_KEY_HEX: Option<&str> =
     Some("c2d569f844e5679a550d7f0dcf8357ab69a544594c2794d578d62faf0eb6d78f");
 
+#[cfg(not(debug_assertions))]
 const fn is_valid_hex_32_const(s: &str) -> bool {
     let b = s.as_bytes();
     if b.len() != 64 {
@@ -832,12 +843,7 @@ fn check_github_release_portable(quiet: bool) {
     } else {
         format!("{repo_api}/releases?per_page=20")
     };
-    let agent: ureq::Agent = ureq::Agent::config_builder()
-        .timeout_global(Some(Duration::from_secs(10)))
-        .http_status_as_error(false)
-        .tls_config(ureq::tls::TlsConfig::builder().root_certs(ureq::tls::RootCerts::PlatformVerifier).build())
-        .build()
-        .into();
+    let agent = github_api_agent(Duration::from_secs(10));
     let mut req = agent
         .get(&api)
         .header("User-Agent", format!("AeroFiles/{AEROFILES_VERSION}"))
@@ -2078,5 +2084,10 @@ mod waiting_tests {
         assert!(!pkg_b.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn m5_github_api_agent_builds_with_platform_verifier() {
+        let _agent = super::github_api_agent(std::time::Duration::from_secs(5));
     }
 }
