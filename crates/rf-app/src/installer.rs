@@ -13,7 +13,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
 /// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
-pub const AEROFILES_VERSION: &str = "0.6.0";
+pub const AEROFILES_VERSION: &str = "0.7.0";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -1714,27 +1714,28 @@ mod tests {
         use super::{AEROFILES_VERSION, parse_github_releases_for_channel, parse_latest_github_release, parse_latest_github_release_for};
         use crate::settings::UpdateChannel;
         let json = r#"{
-            "tag_name": "v0.7.0",
+            "tag_name": "v0.8.0",
             "draft": false,
-            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.7.0",
+            "html_url": "https://github.com/Isaac503WT/AeroFiles/releases/tag/v0.8.0",
             "assets": [
                 {
                     "name": "AeroFiles-Portable-x64.zip",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Portable-x64.zip"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.8.0/AeroFiles-Portable-x64.zip"
                 },
                 {
                     "name": "AeroFiles-Setup-x64.exe",
-                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Setup-x64.exe"
+                    "browser_download_url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.8.0/AeroFiles-Setup-x64.exe"
                 }
             ]
         }"#;
         let (tag, url) = parse_latest_github_release(json).expect("valid release json");
-        assert_eq!(tag, "v0.7.0");
+        assert_eq!(tag, "v0.8.0");
         assert!(url.ends_with("AeroFiles-Portable-x64.zip"));
         let (setup_tag, setup_url) = parse_latest_github_release_for(json, true).expect("valid setup json");
-        assert_eq!(setup_tag, "v0.7.0");
+        assert_eq!(setup_tag, "v0.8.0");
         assert!(setup_url.ends_with("AeroFiles-Setup-x64.exe"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.7.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.6.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.5.0", AEROFILES_VERSION));
 
