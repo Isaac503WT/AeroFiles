@@ -379,7 +379,7 @@ pub fn is_autostart_enabled(remote: &str) -> bool {
     startup_shortcut_path(remote).is_some_and(|p| p.is_file())
 }
 
-/// Build `rclone copy` arguments for uploading a local file or folder to AeroCloud.
+/// Build `rclone copy` arguments for uploading a local file or folder to AeroCloud (never overwrites existing remote files).
 pub fn upload_args(source: &Path, remote: &str) -> Vec<String> {
     let dest = if source.is_dir() {
         let name = source.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
@@ -391,33 +391,257 @@ pub fn upload_args(source: &Path, remote: &str) -> Vec<String> {
         "copy".to_string(),
         source.to_string_lossy().into_owned(),
         dest,
+        "--ignore-existing".to_string(),
     ]
 }
 
-/// Upload a local file or folder to `remote:AeroFiles-Uploads` in the background via `rclone copy`.
+/// Build `rclone` arguments for uploading `source` under a new conflict-free name inside `<remote>:AeroFiles-Uploads`.
+pub fn upload_renamed_args(source: &Path, remote: &str, new_name: &str) -> Vec<String> {
+    let subcmd = if source.is_dir() { "copy" } else { "copyto" };
+    vec![
+        subcmd.to_string(),
+        source.to_string_lossy().into_owned(),
+        format!("{remote}:AeroFiles-Uploads/{new_name}"),
+        "--ignore-existing".to_string(),
+    ]
+}
+
+/// Pick a conflict-free destination name comparing case-insensitively against `existing` (stripping trailing `/`).
+pub fn pick_unique_remote_dest_name(original: &str, existing: &[String], is_dir: bool) -> String {
+    let exists = |candidate: &str| {
+        existing
+            .iter()
+            .any(|e| e.trim_end_matches('/').eq_ignore_ascii_case(candidate))
+    };
+    if !exists(original) {
+        return original.to_string();
+    }
+    let (stem, ext) = if !is_dir {
+        match original.rfind('.') {
+            Some(idx) if idx > 0 => (&original[..idx], &original[idx..]),
+            _ => (original, ""),
+        }
+    } else {
+        (original, "")
+    };
+    for n in 2..=9999u32 {
+        let candidate = format!("{stem} ({n}){ext}");
+        if !exists(&candidate) {
+            return candidate;
+        }
+    }
+    format!("{stem} (copy){ext}")
+}
+
+/// Pre-flight upload plan computed after listing `<remote>:AeroFiles-Uploads`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UploadPlan {
+    Direct {
+        item_name: String,
+        args: Vec<String>,
+    },
+    Conflict {
+        item_name: String,
+        suggested_name: String,
+        rename_args: Vec<String>,
+    },
+    Abort {
+        reason: String,
+    },
+}
+
+/// Decide whether to upload directly, prompt on conflict, or fail closed on listing errors.
+pub fn plan_remote_upload(source: &Path, remote: &str, remote_listing: Result<&[String], &str>) -> UploadPlan {
+    let existing = match remote_listing {
+        Ok(list) => list,
+        Err(err) => {
+            return UploadPlan::Abort {
+                reason: format!("No se pudo comprobar «{remote}:AeroFiles-Uploads» ({err}). No se subió ningún archivo."),
+            };
+        }
+    };
+    let Some(item_name) = source.file_name().map(|n| n.to_string_lossy().into_owned()).filter(|s| !s.is_empty()) else {
+        return UploadPlan::Abort {
+            reason: format!("No se pudo determinar el nombre de «{}». No se subió ningún archivo.", source.display()),
+        };
+    };
+    let has_conflict = existing
+        .iter()
+        .any(|e| e.trim_end_matches('/').eq_ignore_ascii_case(&item_name));
+    if has_conflict {
+        let suggested_name = pick_unique_remote_dest_name(&item_name, existing, source.is_dir());
+        let rename_args = upload_renamed_args(source, remote, &suggested_name);
+        UploadPlan::Conflict {
+            item_name,
+            suggested_name,
+            rename_args,
+        }
+    } else {
+        UploadPlan::Direct {
+            item_name,
+            args: upload_args(source, remote),
+        }
+    }
+}
+
+/// List top-level names inside `<remote>:AeroFiles-Uploads`.
+/// Fails closed on network, auth, permission, or unknown errors; only treats clean folder-not-found as empty.
+pub fn list_remote_uploads(exe: &Path, remote: &str) -> Result<Vec<String>, String> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(["lsf", &format!("{remote}:AeroFiles-Uploads")]);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    let out = cmd.output().map_err(|e| format!("no se pudo ejecutar rclone: {e}"))?;
+    if out.status.success() {
+        let names = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|l| !l.is_empty())
+            .map(ToOwned::to_owned)
+            .collect();
+        return Ok(names);
+    }
+    let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+    let lower = stderr.to_ascii_lowercase();
+    if lower.contains("directory not found") || lower.contains("object not found") {
+        return Ok(Vec::new());
+    }
+    if stderr.is_empty() {
+        Err(format!("rclone lsf devolvió el código {}", out.status.code().unwrap_or(-1)))
+    } else {
+        Err(stderr)
+    }
+}
+
+fn run_rclone_upload(exe: &Path, args: &[String]) -> Result<(), String> {
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    match cmd.output() {
+        Ok(out) if out.status.success() => Ok(()),
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            Err(if err.is_empty() {
+                format!("rclone falló con código {}", out.status.code().unwrap_or(-1))
+            } else {
+                err
+            })
+        }
+        Err(e) => Err(format!("No se pudo ejecutar rclone: {e}")),
+    }
+}
+
+/// Check `<remote>:AeroFiles-Uploads` off the UI thread, prompt Skip/Rename on conflict,
+/// abort cleanly if the destination check fails, and surface upload errors on screen.
+pub fn copy_to_remote_in_window(source: PathBuf, remote: String, window: &mut Window, cx: &mut App) {
+    let Some(exe) = rclone_exe() else {
+        install_rclone();
+        crate::prompt::notice(
+            "AeroCloud",
+            "rclone no está instalado. Iniciando la instalación en segundo plano…".to_string(),
+            window,
+            cx,
+        );
+        return;
+    };
+    let handle = window.window_handle();
+    let check_exe = exe.clone();
+    let check_remote = remote.clone();
+    let check_task = cx.background_executor().spawn(async move {
+        list_remote_uploads(&check_exe, &check_remote)
+    });
+    cx.spawn(async move |cx| {
+        let listing = check_task.await;
+        let plan = plan_remote_upload(&source, &remote, listing.as_deref().map_err(String::as_str));
+        let _ = handle.update(cx, |_, window, cx| match plan {
+            UploadPlan::Abort { reason } => {
+                crate::prompt::notice("AeroCloud — Subida cancelada", reason, window, cx);
+            }
+            UploadPlan::Conflict { item_name, suggested_name, rename_args } => {
+                let run_exe = exe.clone();
+                let run_remote = remote.clone();
+                let run_handle = handle;
+                let msg = format!(
+                    "«{item_name}» ya existe en «{remote}:AeroFiles-Uploads».\n\nElige omitir la subida o subirlo con otro nombre."
+                );
+                let rename_label = format!("Subir como «{suggested_name}»");
+                let saved_name = suggested_name.clone();
+                crate::prompt::show(
+                    "Conflicto en AeroCloud",
+                    Some(msg),
+                    None,
+                    vec![
+                        crate::prompt::Button::new(rename_label, crate::prompt::Kind::Primary, move |_, _, cx| {
+                            let e = run_exe.clone();
+                            let a = rename_args.clone();
+                            let r = run_remote.clone();
+                            let n = saved_name.clone();
+                            let h = run_handle;
+                            let upload = cx.background_executor().spawn(async move { run_rclone_upload(&e, &a) });
+                            cx.spawn(async move |cx| match upload.await {
+                                Ok(()) => log::info!("aerocloud: uploaded {n} to {r}:AeroFiles-Uploads"),
+                                Err(err) => {
+                                    let _ = h.update(cx, |_, window, cx| {
+                                        crate::prompt::notice("Error al subir a AeroCloud", err, window, cx);
+                                    });
+                                }
+                            })
+                            .detach();
+                            Ok(())
+                        }),
+                        crate::prompt::Button::new("Omitir", crate::prompt::Kind::Normal, |_, _, _| Ok(())),
+                    ],
+                    window,
+                    cx,
+                );
+            }
+            UploadPlan::Direct { item_name, args } => {
+                let run_exe = exe.clone();
+                let run_remote = remote.clone();
+                let run_handle = handle;
+                let upload = cx.background_executor().spawn(async move { run_rclone_upload(&run_exe, &args) });
+                cx.spawn(async move |cx| match upload.await {
+                    Ok(()) => log::info!("aerocloud: uploaded {item_name} to {run_remote}:AeroFiles-Uploads"),
+                    Err(err) => {
+                        let _ = run_handle.update(cx, |_, window, cx| {
+                            crate::prompt::notice("Error al subir a AeroCloud", err, window, cx);
+                        });
+                    }
+                })
+                .detach();
+            }
+        });
+    })
+    .detach();
+}
+
+/// Non-window fallback upload: fails closed if destination cannot be listed and skips on conflict.
 pub fn copy_to_remote(source: PathBuf, remote: String) {
     let Some(exe) = rclone_exe() else {
         install_rclone();
         return;
     };
     std::thread::spawn(move || {
-        let mut cmd = std::process::Command::new(exe);
-        cmd.args(upload_args(&source, &remote));
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        match cmd.output() {
-            Ok(out) if out.status.success() => {
-                log::info!("aerocloud: uploaded {} to {remote}:AeroFiles-Uploads", source.display());
+        let listing = list_remote_uploads(&exe, &remote);
+        match plan_remote_upload(&source, &remote, listing.as_deref().map_err(String::as_str)) {
+            UploadPlan::Direct { item_name, args } => match run_rclone_upload(&exe, &args) {
+                Ok(()) => log::info!("aerocloud: uploaded {item_name} to {remote}:AeroFiles-Uploads"),
+                Err(err) => log::warn!("aerocloud upload failed ({remote}): {err}"),
+            },
+            UploadPlan::Conflict { item_name, .. } => {
+                log::warn!("aerocloud upload skipped due to conflict ({remote}): {item_name}");
             }
-            Ok(out) => {
-                log::warn!("aerocloud upload failed ({remote}): {}", String::from_utf8_lossy(&out.stderr));
-            }
-            Err(e) => {
-                log::warn!("aerocloud upload spawn failed ({remote}): {e:#}");
+            UploadPlan::Abort { reason } => {
+                log::warn!("aerocloud upload aborted ({remote}): {reason}");
             }
         }
     });
@@ -451,9 +675,9 @@ pub fn send_to_cloud_items(sources: Vec<PathBuf>) -> Vec<Item> {
             let label = format!("{} ({})", r.provider_label(), r.name);
             let r_name = r.name.clone();
             let srcs = sources.clone();
-            Item::action(label, MenuIcon::Lucide(r.icon()), move |_, _| {
+            Item::action(label, MenuIcon::Lucide(r.icon()), move |window, cx| {
                 for src in &srcs {
-                    copy_to_remote(src.clone(), r_name.clone());
+                    copy_to_remote_in_window(src.clone(), r_name.clone(), window, cx);
                 }
             })
         })
@@ -902,7 +1126,85 @@ mod tests {
     #[test]
     fn builds_rclone_upload_args() {
         let args = upload_args(Path::new(r"C:\Temp\my file.pdf"), "gdrive");
-        assert_eq!(args, vec!["copy", r"C:\Temp\my file.pdf", "gdrive:AeroFiles-Uploads"]);
+        assert_eq!(
+            args,
+            vec!["copy", r"C:\Temp\my file.pdf", "gdrive:AeroFiles-Uploads", "--ignore-existing"]
+        );
+    }
+
+    #[test]
+    fn m4_upload_aborts_when_destination_check_fails() {
+        let plan = super::plan_remote_upload(
+            Path::new(r"C:\Temp\report.pdf"),
+            "gdrive",
+            Err("token expired"),
+        );
+        match plan {
+            super::UploadPlan::Abort { reason } => {
+                assert!(reason.contains("token expired"), "reason: {reason}");
+                assert!(reason.contains("No se subió ningún archivo"), "reason: {reason}");
+            }
+            other => panic!("expected Abort when remote check fails, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn m4_upload_detects_conflict_and_supports_skip_or_rename() {
+        // File conflict (case-insensitive)
+        let existing = vec!["DOC.PDF".to_string(), "doc (2).pdf".to_string()];
+        let plan = super::plan_remote_upload(
+            Path::new(r"C:\Temp\doc.pdf"),
+            "gdrive",
+            Ok(&existing),
+        );
+        match plan {
+            super::UploadPlan::Conflict { item_name, suggested_name, rename_args } => {
+                assert_eq!(item_name, "doc.pdf");
+                assert_eq!(suggested_name, "doc (3).pdf");
+                assert_eq!(
+                    rename_args,
+                    vec!["copyto", r"C:\Temp\doc.pdf", "gdrive:AeroFiles-Uploads/doc (3).pdf", "--ignore-existing"]
+                );
+            }
+            other => panic!("expected Conflict for duplicate file, got {other:?}"),
+        }
+
+        // Directory conflict (trailing slash in rclone lsf output + dot in dir name)
+        let dir = std::env::temp_dir().join(format!("aerofiles-m4-dir-{}", std::process::id())).join("my.backup");
+        let _ = std::fs::create_dir_all(&dir);
+        let dir_existing = vec!["MY.BACKUP/".to_string()];
+        let dir_plan = super::plan_remote_upload(&dir, "gdrive", Ok(&dir_existing));
+        let _ = std::fs::remove_dir_all(dir.parent().unwrap());
+        match dir_plan {
+            super::UploadPlan::Conflict { item_name, suggested_name, rename_args } => {
+                assert_eq!(item_name, "my.backup");
+                assert_eq!(suggested_name, "my.backup (2)");
+                assert_eq!(rename_args[0], "copy");
+                assert_eq!(rename_args[2], "gdrive:AeroFiles-Uploads/my.backup (2)");
+                assert_eq!(rename_args[3], "--ignore-existing");
+            }
+            other => panic!("expected Conflict for duplicate dir, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn m4_upload_proceeds_when_no_conflict() {
+        let existing = vec!["other.txt".to_string()];
+        let plan = super::plan_remote_upload(
+            Path::new(r"C:\Temp\report.pdf"),
+            "gdrive",
+            Ok(&existing),
+        );
+        match plan {
+            super::UploadPlan::Direct { item_name, args } => {
+                assert_eq!(item_name, "report.pdf");
+                assert_eq!(
+                    args,
+                    vec!["copy", r"C:\Temp\report.pdf", "gdrive:AeroFiles-Uploads", "--ignore-existing"]
+                );
+            }
+            other => panic!("expected Direct when no conflict, got {other:?}"),
+        }
     }
 
     #[test]
