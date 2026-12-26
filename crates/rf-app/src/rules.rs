@@ -265,6 +265,70 @@ pub fn match_rule<'a>(rules: &'a [AeroRule], file_name: &str, age: Duration) -> 
     })
 }
 
+/// Validates that `folder` is a single safe subfolder name (no traversal, separators, drive/ADS colons, or reserved names).
+pub fn validate_target_folder(folder: &str) -> Result<String, &'static str> {
+    let trimmed = folder.trim();
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
+        return Err("Nombre de carpeta destino inválido.");
+    }
+    if trimmed.contains(['\\', '/', ':']) {
+        return Err("La carpeta destino debe ser un nombre simple dentro de la carpeta vigilada.");
+    }
+    if rf_core::rename::validate(trimmed).is_err() {
+        return Err("Nombre de carpeta destino no válido para Windows.");
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Returns true when metadata marks a symlink or Windows reparse point (including junctions).
+pub(crate) fn is_reparse(meta: &std::fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x0400 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        meta.file_type().is_symlink()
+    }
+}
+
+/// Ensures `dir/<safe_folder>` exists as a real non-reparse directory (never a junction or symlink).
+pub(crate) fn ensure_safe_target_dir(root: &Path, target_folder: &str) -> Result<PathBuf, &'static str> {
+    let safe_name = validate_target_folder(target_folder)?;
+    let target_dir = root.join(&safe_name);
+    match std::fs::symlink_metadata(&target_dir) {
+        Ok(tm) => {
+            if !tm.is_dir() || is_reparse(&tm) {
+                return Err("La carpeta destino no es un directorio seguro (es un archivo, enlace o junction).");
+            }
+        }
+        Err(_) => {
+            std::fs::create_dir(&target_dir).map_err(|_| "No se pudo crear la carpeta destino.")?;
+            let tm = std::fs::symlink_metadata(&target_dir).map_err(|_| "No se pudo validar la carpeta destino.")?;
+            if !tm.is_dir() || is_reparse(&tm) {
+                return Err("La carpeta destino creada es un enlace o junction.");
+            }
+        }
+    }
+    Ok(target_dir)
+}
+
+/// Moves `src` to `target` without ever overwriting an existing destination.
+pub(crate) fn move_no_overwrite(src: &Path, target: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(target).is_ok() {
+        return Err(std::io::Error::new(std::io::ErrorKind::AlreadyExists, "destination already exists"));
+    }
+    #[cfg(windows)]
+    {
+        rf_win::fileops::rename_no_replace(src, target)
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(src, target)
+    }
+}
+
 /// Plan or execute Aero Rules on the top-level files of `dir`.
 pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
     let mut report = RunReport::default();
@@ -274,16 +338,18 @@ pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
     };
     for entry in entries.flatten() {
         let path = entry.path();
-        if !path.is_file() {
+        let Ok(meta) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if !meta.is_file() || is_reparse(&meta) {
             continue;
         }
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
-        let age = entry
-            .metadata()
+        let age = meta
+            .modified()
             .ok()
-            .and_then(|m| m.modified().ok())
             .and_then(|t| now.duration_since(t).ok())
             .unwrap_or(Duration::ZERO);
         let Some(rule) = match_rule(rules, name, age) else {
@@ -293,17 +359,12 @@ pub fn run_on_dir(dir: &Path, rules: &[AeroRule], dry_run: bool) -> RunReport {
         if dry_run {
             continue;
         }
-        let target_dir = dir.join(&rule.target_folder);
-        if std::fs::create_dir_all(&target_dir).is_err() {
+        let Ok(target_dir) = ensure_safe_target_dir(dir, &rule.target_folder) else {
             report.skipped += 1;
             continue;
-        }
+        };
         let target = target_dir.join(name);
-        if target.exists() {
-            report.skipped += 1;
-            continue;
-        }
-        match std::fs::rename(&path, &target) {
+        match move_no_overwrite(&path, &target) {
             Ok(()) => report.moved += 1,
             Err(_) => report.skipped += 1,
         }
@@ -395,7 +456,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "BUG C-4: confirmado en Fase 2; se corrige en Fase 3"]
     fn c4_run_on_dir_blocks_path_traversal_target_folder() {
         let tmp = TempDir::new("c4-traversal");
         let watched = tmp.root.join("watched");
@@ -420,7 +480,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "BUG C-4: confirmado en Fase 2; se corrige en Fase 3"]
     fn c4_run_on_dir_blocks_absolute_target_folder() {
         let tmp = TempDir::new("c4-abs");
         let watched = tmp.root.join("watched");
@@ -444,7 +503,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "BUG C-4: confirmado en Fase 2; se corrige en Fase 3"]
     fn c4_run_on_dir_refuses_junction_target_folder() {
         let mut tmp = TempDir::new("c4-junction");
         let watched = tmp.root.join("watched");

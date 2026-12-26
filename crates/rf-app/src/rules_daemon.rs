@@ -65,12 +65,12 @@ pub fn is_ignored_file(path: &Path) -> bool {
     false
 }
 
-/// Checks that a file exists, is not empty-locked, and has a stable byte length across a short pause.
+/// Checks that a file exists, is not a symlink/reparse point, is not empty-locked, and has a stable byte length across a short pause.
 fn is_file_ready(path: &Path) -> bool {
-    let Ok(m1) = std::fs::metadata(path) else {
+    let Ok(m1) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    if !m1.is_file() {
+    if !m1.is_file() || crate::rules::is_reparse(&m1) {
         return false;
     }
     let len1 = m1.len();
@@ -83,10 +83,10 @@ fn is_file_ready(path: &Path) -> bool {
         }
     }
     std::thread::sleep(Duration::from_millis(120));
-    let Ok(m2) = std::fs::metadata(path) else {
+    let Ok(m2) = std::fs::symlink_metadata(path) else {
         return false;
     };
-    m2.is_file() && m2.len() == len1
+    m2.is_file() && !crate::rules::is_reparse(&m2) && m2.len() == len1
 }
 
 /// Returns whether `path` is a direct child of one of the watched roots (avoids infinite loops inside target subfolders).
@@ -214,23 +214,20 @@ pub fn start(roots: Vec<PathBuf>) {
                     let Some(name) = path.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
                         continue;
                     };
-                    let age = std::fs::metadata(&path)
+                    let age = std::fs::symlink_metadata(&path)
                         .ok()
+                        .filter(|m| m.is_file() && !crate::rules::is_reparse(m))
                         .and_then(|m| m.modified().ok())
                         .and_then(|t| wall_now.duration_since(t).ok())
                         .unwrap_or(Duration::ZERO);
                     let Some(rule) = crate::rules::match_rule(&store.rules, &name, age) else {
                         continue;
                     };
-                    let target_dir = root.join(&rule.target_folder);
-                    if std::fs::create_dir_all(&target_dir).is_err() {
+                    let Ok(target_dir) = crate::rules::ensure_safe_target_dir(&root, &rule.target_folder) else {
                         continue;
-                    }
+                    };
                     let target = target_dir.join(&name);
-                    if target.exists() {
-                        continue;
-                    }
-                    if std::fs::rename(&path, &target).is_ok() {
+                    if crate::rules::move_no_overwrite(&path, &target).is_ok() {
                         log::info!("aero rules daemon: moved {} -> {}", path.display(), target.display());
                         push_event(name, rule.target_folder.clone());
                     }
