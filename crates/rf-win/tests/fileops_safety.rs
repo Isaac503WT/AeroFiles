@@ -303,7 +303,6 @@ fn long_paths_over_260_chars_copy_rename_delete() {
 }
 
 #[test]
-#[ignore = "BUG M-3: confirmado en Fase 2; local_fs() excluye rutas verbatim \\\\?\\ de fastcopy"]
 fn m3_fastcopy_transfer_handles_verbatim_long_path() {
     let tmp = TempDir::new("m3-verbatim");
     let src_dir = tmp.path().join("src");

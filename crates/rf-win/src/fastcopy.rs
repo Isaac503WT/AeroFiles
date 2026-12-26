@@ -1444,13 +1444,16 @@ fn inside(inner: &Path, outer: &Path) -> bool {
 }
 
 /// Same drive letter or same `\\server\share`: a move there is a rename.
+/// Normalizes verbatim `\\?\` and `\\?\UNC\` prefixes so mixed spellings compare equal.
 fn same_volume(a: &Path, b: &Path) -> bool {
-    use std::path::Component;
-    let root = |p: &Path| match p.components().next() {
-        Some(Component::Prefix(x)) => Some(x.as_os_str().to_string_lossy().to_lowercase()),
-        _ => None,
+    let valid_key = |k: &str| {
+        (k.len() == 2 && k.as_bytes()[0].is_ascii_alphabetic() && k.as_bytes()[1] == b':')
+            || k.strip_prefix(r"\\")
+                .and_then(|r| r.split_once('\\'))
+                .is_some_and(|(srv, sh)| !srv.is_empty() && !sh.is_empty())
     };
-    root(a).is_some() && root(a) == root(b)
+    let (ka, kb) = (volume_key(a), volume_key(b));
+    valid_key(&ka) && ka.eq_ignore_ascii_case(&kb)
 }
 
 /// The kinds chosen by hand for drives (Settings › Advanced), by volume key ("E:"): they win over what Windows reports.
@@ -1519,10 +1522,19 @@ fn volume_key(p: &Path) -> String {
 }
 
 /// Whether `p` is on a local or network file system path we can copy into directly (not a
-/// shell namespace, library, phone, …).
+/// shell namespace, library, phone, or device/volume GUID path).
 fn local_fs(p: &Path) -> bool {
     let s = p.to_string_lossy();
-    (s.len() >= 3 && s.as_bytes()[1] == b':') || s.starts_with(r"\\") && !s.starts_with(r"\\?\")
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return rest.split_once('\\').is_some_and(|(srv, sh)| !srv.is_empty() && !sh.is_empty());
+    }
+    if let Some(rest) = s.strip_prefix(r"\\?\") {
+        let b = rest.as_bytes();
+        return b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/');
+    }
+    let b = s.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':')
+        || (s.starts_with(r"\\") && !s.starts_with(r"\\?\"))
 }
 
 #[cfg(test)]
@@ -2395,5 +2407,20 @@ mod tests {
         assert!(!tmp.exists(), "cancelled replace copy must delete orphaned .rfpart file");
         assert_eq!(std::fs::read(&dst).unwrap(), b"original-content");
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn m3_local_fs_and_same_volume_accept_verbatim_paths() {
+        assert!(local_fs(Path::new(r"C:\Temp\a.txt")));
+        assert!(local_fs(Path::new(r"\\?\C:\Temp\a.txt")));
+        assert!(local_fs(Path::new(r"\\server\share\dir")));
+        assert!(local_fs(Path::new(r"\\?\UNC\server\share\dir")));
+        assert!(!local_fs(Path::new(r"\\?\Volume{12345678-1234-1234-1234-1234567890ab}\a.txt")));
+        assert!(!local_fs(Path::new(r"\\?\UNC\server\")));
+
+        assert!(same_volume(Path::new(r"C:\a"), Path::new(r"\\?\c:\b\c")));
+        assert!(same_volume(Path::new(r"\\server\share\a"), Path::new(r"\\?\UNC\SERVER\SHARE\b")));
+        assert!(!same_volume(Path::new(r"C:\a"), Path::new(r"\\?\D:\b")));
+        assert!(!same_volume(Path::new(r"\\?\Volume{abc}\a"), Path::new(r"\\?\Volume{abc}\b")));
     }
 }
