@@ -64,7 +64,7 @@ const PAGES: [(Page, L, &str); 18] = [
     (Page::Look, L::Eye, "DirectLook"),
     (Page::Search, L::Search, "HyperSearch"),
     (Page::Ferry, L::Send, "Ferry"),
-    (Page::Addons, L::Package, "Eklenti mağazası"),
+    (Page::Addons, L::Package, "Kurulu eklentiler"),
     (Page::Advanced, L::Wrench, "Gelişmiş"),
     (Page::Speed, L::Gauge, "Hız testi"),
     (Page::Organizer, L::WandSparkles, "Dosya düzenleyici"),
@@ -129,6 +129,7 @@ fn ui(cx: &mut App) -> &mut Ui {
 
 /// How wide the settings of the page shown are (the pane without the list of pages), logical px; 0 before the first paint. The store
 /// page chooses how many cards go in a row by it.
+#[allow(dead_code)]
 pub(crate) fn content_width(cx: &mut App) -> f32 {
     let w = ui(cx).pane_w;
     if w <= 0.0 { 0.0 } else { w - if nav_is_strip(w) { NAV_STRIP_W } else { NAV_W } - 44.0 }
@@ -1252,10 +1253,6 @@ pub fn render(p: &Palette, window: &mut Window, cx: &mut App, lens_owner: bool, 
     PAGE_SCROLL.with(|h| *h.borrow_mut() = Some(scroll.clone()));
     // (the page is built while its tab's view is drawn: that view)
     DESC_OWNER.with(|o| o.set(Some(window.current_view())));
-    if page == Some(Page::Addons) {
-        // (the store's theme search is an input, which needs the window)
-        crate::addons_page::ensure_search(window, cx);
-    }
     let s = cx.global::<Settings>().clone();
     let search = match ui(cx).search.clone() {
         Some(e) => e,

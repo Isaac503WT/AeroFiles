@@ -144,6 +144,7 @@ pub fn unregister_host() {
 }
 
 /// A browser the extension can be loaded into by hand: its name and its program.
+#[cfg(test)]
 pub struct Browser {
     pub name: &'static str,
     pub exe: PathBuf,
@@ -151,6 +152,7 @@ pub struct Browser {
 
 /// The Chromium browsers installed here (the ones the host is registered for and Windows knows a program path of). Firefox is
 /// not among them: it takes the extension as a package of its own, another way (the add-on's README).
+#[cfg(test)]
 pub fn browsers() -> Vec<Browser> {
     // (name, program, a folder its path must have, for a program name that is not the browser's own)
     // Yandex Browser, Vivaldi, Opera and Opera GX read the hosts from Chromium's and Chrome's keys (both in [`HOST_KEYS`]; their
@@ -171,17 +173,19 @@ pub fn browsers() -> Vec<Browser> {
 }
 
 /// Opera GX is `opera.exe` too, and Windows keeps one entry for the name: the one installed last. Its folder tells which. Pure.
+#[cfg(test)]
 fn opera_name(name: &'static str, exe: &Path) -> &'static str {
     if name == "Opera" && (in_folder(exe, Some("opera gx")) || in_folder(exe, Some("operagx"))) { "Opera GX" } else { name }
 }
 
 /// Whether a program's path has a folder named like `folder` (any case), or `folder` is none. Pure.
+#[cfg(test)]
 fn in_folder(path: &Path, folder: Option<&str>) -> bool {
     folder.is_none_or(|f| path.components().any(|c| c.as_os_str().to_string_lossy().to_lowercase().starts_with(f)))
 }
 
 /// A program's path from Windows' "App Paths" (the user's entry first, then the machine's), when the file is there.
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn app_path(exe: &str) -> Option<PathBuf> {
     let key = format!(r"Software\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
     [windows_registry::CURRENT_USER, windows_registry::LOCAL_MACHINE]
@@ -191,7 +195,7 @@ fn app_path(exe: &str) -> Option<PathBuf> {
         .filter(|p| p.is_file())
 }
 
-#[cfg(not(windows))]
+#[cfg(all(test, not(windows)))]
 fn app_path(_exe: &str) -> Option<PathBuf> {
     None
 }
@@ -544,7 +548,7 @@ pub fn download_source(source: Source, dir: PathBuf, cx: &mut gpui_kit::App) {
             let card = card_of_thread;
             let rpc = match connect() {
                 Ok(r) => r,
-                Err(Unavailable::NotInstalled) => anyhow::bail!("{}", crate::t!("HyperDownload kurulu değil: Ayarlar › Eklentiler'den kurabilirsiniz")),
+                Err(Unavailable::NotInstalled) => anyhow::bail!("{}", crate::t!("HyperDownload kurulu değil")),
                 Err(Unavailable::NoAnswer(e)) => anyhow::bail!("{e}"),
             };
             let options = json!({ "dir": dir.display().to_string() });
@@ -813,7 +817,7 @@ mod e2e {
         let sha: String = sha2::Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
         let mut info = crate::addons::AddonInfo { id: ID.into(), name: "HyperDownload".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None, summary: None, description: None, usage: None, screenshots: Vec::new() };
         info.files.insert(crate::addons::arch().into(), crate::addons::FileRef { url: zip.display().to_string(), sha256: sha, size: 0 });
-        crate::addons::install(&info, &|_, _| {}, &|| false).unwrap();
+        crate::addons::install_for_test(&info, &|_, _| {}, &|| false).unwrap();
         // a server: 3 MB with ranges
         let body: Vec<u8> = (0..3_000_000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 24) as u8).collect();
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();

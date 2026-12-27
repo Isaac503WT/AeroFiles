@@ -47,6 +47,7 @@ mod fast_start;
 mod brand;
 mod ui_font;
 mod settings_transfer;
+#[allow(dead_code)]
 mod donate;
 mod ferry;
 mod addons;
@@ -1814,7 +1815,6 @@ pub fn main() {
             }
             None => {
                 installer::count_start(cx);
-                donate::refresh();
                 start_mark("opening the window");
                 let start = if win_e {
                     workspace::win_e_folder(workspace::WIN_E_ARG, cx.global::<settings::Settings>()).or(start)
@@ -1865,10 +1865,7 @@ pub fn main() {
         installer::set_update_channel(cx.global::<settings::Settings>().beta_updates);
     rules_daemon::sync_from_config();
         installer::spawn_checks(cx, |cx| cx.refresh_windows());
-        // add-on updates: looked for in the background, offered in the status bar (or installed, when the user wants that)
-        if !bar_preview {
-            addons_page::start_checks(cx);
-        }
+        // Remote add-on catalogue checks stay disabled in AeroFiles.
         // The add-ons move out of rustyfiles' own folder, where an update ended them (see `addons::root`); HyperDownload's browser
         // registration then names its new place. Otherwise that registration is written again only when an older rustyfiles
         // wrote it without an extension id this one knows.

@@ -3568,5 +3568,12 @@
   "6fe48a88": "¿Cerrar sesión ahora?",
   "ee713f98": "AeroFiles pasa a ser el shell de Windows al cerrar sesión e iniciarla de nuevo. Guarde antes su trabajo abierto.",
   "bbecf93b": "Cambiar el nombre de un elemento nuevo de inmediato",
-  "11bab896": "Después de crear un archivo o una carpeta nuevos, abra de inmediato su nombre para editarlo, con el nombre seleccionado. Desactivado: el elemento nuevo solo queda seleccionado."
+  "11bab896": "Después de crear un archivo o una carpeta nuevos, abra de inmediato su nombre para editarlo, con el nombre seleccionado. Desactivado: el elemento nuevo solo queda seleccionado.",
+  "5e5a62de": "Complementos instalados",
+  "0ef6dd2a": "Ver y quitar complementos instalados",
+  "72774ab8": "HyperDownload no está instalado",
+  "bb055f88": "Los catálogos remotos de complementos y temas están desactivados en AeroFiles. Los temas integrados y locales se administran en Configuración › Apariencia › Tema y colores.",
+  "1288b0d4": "No hay complementos instalados.",
+  "d8d73a49": "Como la tienda remota está desactivada, no se descargan nuevos complementos.",
+  "f7fd4f70": "Los complementos instalados siguen funcionando y nunca se actualizan solos; puedes quitarlos aquí o borrando su carpeta."
 }

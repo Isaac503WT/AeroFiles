@@ -380,6 +380,7 @@ impl Theme {
         !self.dark.is_empty() && !self.light.is_empty()
     }
 
+    #[cfg(test)]
     pub fn has_overrides(&self) -> bool {
         !self.dark.is_empty() || !self.light.is_empty() || self.font.is_some() || self.text_percent.is_some()
     }

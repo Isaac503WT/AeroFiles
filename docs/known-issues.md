@@ -93,3 +93,19 @@ No se ha modificado `crates/rustdecoder` ni se ha desactivado ninguna de sus pru
   - `audio_codecs::mp3_mkv`: **ok** (`ours 143519 frames from 0.000000 s, ffmpeg 144000 frames (start 0.000000 s); max abs diff 3.043e-5, rms 1.569e-5; best alignment shift -528 frames`). Nótese que nuestro decodificador devolvió exactamente `143519` frames en ambos entornos; la diferencia observada en CI provino de los frames reportados por FFmpeg `7.1.1` (`145105`, `start -0.023000 s`).
   - `prores::prores_speed_1080p_hq`: **ok** (`1 thread(s): 18.9 fps`, `4 thread(s): 63.7 fps`, `8 thread(s): 75.7 fps`, `12 thread(s): 76.4 fps`).
   - Las pruebas `gpu_av1`, `player` y `present` en CI no se compararon 1:1 en `953c3fc0` local porque el entorno local difiere del runner CI (`ffmpeg 9.1-full_build` con `libsvtav1`/`librav1e` y GPU hardware frente a FFmpeg `7.1.1` sin esos codificadores y `Microsoft Basic Render Driver`).
+
+---
+
+## Errores de ventana en GPUI al redimensionar o mover (no bloqueantes)
+
+Estado: **Pendiente / conocido** (no bloqueante).
+
+- **Observado en:** pruebas aisladas de `v0.7.1` en la rama `hardening/v0.7.1-branding-privacy` (`target\fast\rustyfiles.exe`, GPU `AMD Radeon RX 6600`, Direct3D 11.1).
+- **Origen:** dependencia externa `rf-gpui` (rev `1909d7c`, `crates/gpui/src/window.rs`).
+- **Cuándo ocurre:** al maximizar o redimensionar la ventana (`ShowWindow` / `SW_MAXIMIZE`) durante las verificaciones aisladas (`--settings=addons`, `--settings=speed`).
+- **Impacto:** no provoca pánico ni cierre inesperado; la ventana continúa renderizándose y se cierra normalmente.
+- **Líneas exactas registradas en `rustyfiles.log`:**
+  ```text
+  ERROR gpui::window handling resize for window WindowId(1v1): RefCell already borrowed: attempted mutable App borrow at C:\Users\Isaac\.cargo\git\checkouts\rf-gpui-969aafd310fa9391\1909d7c\crates\gpui\src\window.rs:2252:22; existing mutable borrow group began at C:\Users\Isaac\.cargo\git\checkouts\rf-gpui-969aafd310fa9391\1909d7c\crates\gpui\src\window.rs:7766:16
+  ERROR gpui::window handling move for window WindowId(1v1): RefCell already borrowed: attempted mutable App borrow at C:\Users\Isaac\.cargo\git\checkouts\rf-gpui-969aafd310fa9391\1909d7c\crates\gpui\src\window.rs:2261:22; existing mutable borrow group began at C:\Users\Isaac\.cargo\git\checkouts\rf-gpui-969aafd310fa9391\1909d7c\crates\gpui\src\window.rs:7766:16
+  ```

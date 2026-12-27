@@ -10,19 +10,26 @@ use serde::Deserialize;
 
 use crate::addons::{FileRef, Maker};
 
-pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/themes.json";
+#[allow(dead_code)]
+pub const REMOTE_CATALOG_ENABLED: bool = false;
+#[allow(dead_code)]
+pub const MANIFEST_URL: &str = "";
 
 /// A `theme.toml` is a few KB of colours: a download that goes past this is not one, and is stopped.
+#[cfg(test)]
 const MAX_FILE: u64 = 256 * 1024;
 /// The theme list's size limit: the list is about 1.2 MB with its 1951 themes, so 8 MB leaves room to grow (it was read with the
 /// add-on list's 1 MB and came out cut).
+#[cfg(test)]
 const MAX_LIST: u64 = 8 << 20;
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
 pub struct ThemeList {
     pub themes: Vec<ThemeInfo>,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
 pub struct ThemeInfo {
     /// Becomes the folder's name in the themes folder: plain letters, digits, `-` and `_`.
@@ -49,16 +56,17 @@ pub struct ThemeInfo {
     pub file: FileRef,
 }
 
+#[allow(dead_code)]
 impl ThemeInfo {
     pub fn maker(&self) -> Maker {
         Maker::parse(self.by.as_deref())
     }
 }
 
-/// Reads the list (blocking: call it off the UI thread).
+/// The remote theme catalogue is disabled in AeroFiles (built-in and local themes stay active).
+#[allow(dead_code)]
 pub fn fetch_list() -> Result<ThemeList, String> {
-    let from = std::env::var("RUSTYFILES_THEMES_MANIFEST").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MANIFEST_URL.to_string());
-    serde_json::from_slice(&crate::addons::read_source_max(&from, MAX_LIST)?).map_err(|e| e.to_string())
+    Err("El catálogo remoto de temas está desactivado en AeroFiles.".into())
 }
 
 /// Whether an id may become a folder name (it was read from a list on the internet).
@@ -67,18 +75,26 @@ pub(crate) fn valid_id(id: &str) -> bool {
 }
 
 /// Whether the theme `id` is in the themes folder `root`.
+#[allow(dead_code)]
 pub fn installed_in(root: &Path, id: &str) -> bool {
     valid_id(id) && root.join(id).join("theme.toml").is_file()
 }
 
 /// [`installed_in`] for the user's themes folder.
+#[allow(dead_code)]
 pub fn installed(id: &str) -> bool {
     crate::themes::dir().is_some_and(|d| installed_in(&d, id))
 }
 
-/// Brings `info`'s `theme.toml` into `<root>\<id>\`: downloaded, checked against the list's SHA-256, read as a theme (a file that
-/// holds no colour is not one) and only then written. Blocking.
-pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
+/// Installing themes from the remote catalogue is disabled in AeroFiles.
+#[allow(dead_code)]
+pub fn install_in(_root: &Path, _info: &ThemeInfo, _cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
+    Err("La instalación de temas desde el catálogo remoto está desactivada en AeroFiles.".into())
+}
+
+/// Test-only local theme installer used to keep SHA-256 and validation tests active without enabling remote downloads.
+#[cfg(test)]
+pub(crate) fn install_in_for_test(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     if !valid_id(&info.id) {
         return Err(format!("the list names a theme id that is no plain name: {:?}", info.id));
     }
@@ -113,6 +129,7 @@ pub fn install_in(root: &Path, info: &ThemeInfo, cancelled: &dyn Fn() -> bool) -
 }
 
 /// Removes the theme folder `id` from `root`. Blocking.
+#[allow(dead_code)]
 pub fn remove_in(root: &Path, id: &str) -> Result<(), String> {
     if !valid_id(id) {
         return Err("no such theme".into());
@@ -213,12 +230,12 @@ mod tests {
             preview: None,
             file: FileRef { url: src.display().to_string(), sha256: "00".repeat(32), size: 0 },
         };
-        let err = install_in(&root, &info, &|| false).unwrap_err();
+        let err = install_in_for_test(&root, &info, &|| false).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
         assert!(!installed_in(&root, "demo"), "nothing is written from a wrong file");
         assert!(!root.join(".demo.download").exists(), "and nothing is left over");
         info.file.sha256 = sha_of(&bytes).to_uppercase();
-        let folder = install_in(&root, &info, &|| false).unwrap();
+        let folder = install_in_for_test(&root, &info, &|| false).unwrap();
         assert_eq!(std::fs::read(folder.join("theme.toml")).unwrap(), bytes);
         assert!(installed_in(&root, "demo"));
         remove_in(&root, "demo").unwrap();
@@ -227,18 +244,49 @@ mod tests {
         let typography = b"font = 'Inal Sans'\ntext_percent = 112\n";
         std::fs::write(&src, typography).unwrap();
         info.file.sha256 = sha_of(typography);
-        let folder = install_in(&root, &info, &|| false).unwrap();
+        let folder = install_in_for_test(&root, &info, &|| false).unwrap();
         assert!(crate::themes::load(&folder, "demo").has_overrides());
         remove_in(&root, "demo").unwrap();
         // a file that is no theme is refused even when it is the listed one
         std::fs::write(&src, "this is not toml [").unwrap();
         info.file.sha256 = sha_of(&std::fs::read(&src).unwrap());
-        assert!(install_in(&root, &info, &|| false).is_err());
+        assert!(install_in_for_test(&root, &info, &|| false).is_err());
         assert!(!installed_in(&root, "demo"));
         // an id that climbs out of the folder is refused
         info.id = "..".into();
-        assert!(install_in(&root, &info, &|| false).is_err());
+        assert!(install_in_for_test(&root, &info, &|| false).is_err());
         assert!(remove_in(&root, r"..\x").is_err());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn remote_theme_catalogue_is_disabled_while_builtin_and_local_themes_work() {
+        assert!(!REMOTE_CATALOG_ENABLED);
+        assert!(MANIFEST_URL.is_empty());
+        assert!(!MANIFEST_URL.contains("gelenmedya"));
+        assert!(fetch_list().is_err());
+
+        let base = scratch("disabled");
+        let dummy = ThemeInfo {
+            id: "demo".into(),
+            name: "Demo".into(),
+            author: None,
+            by: None,
+            appearance: None,
+            version: "1".into(),
+            description: String::new(),
+            colors: vec![],
+            preview: None,
+            file: FileRef { url: "https://example.invalid/theme.toml".into(), sha256: "00".repeat(32), size: 0 },
+        };
+        assert!(install_in(&base, &dummy, &|| false).is_err());
+        assert!(!installed_in(&base, "demo"));
+
+        assert_eq!(crate::themes::builtin_swatches().len(), 15);
+        let local = base.join("local-demo");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("theme.toml"), "[dark]\naccent = \"#FFAA00\"\n").unwrap();
+        assert!(crate::themes::load(&local, "local-demo").has_overrides());
         let _ = std::fs::remove_dir_all(&base);
     }
 }

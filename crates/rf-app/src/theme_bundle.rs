@@ -1,5 +1,7 @@
 //! A store bundle is data only. Never extract paths supplied by a general-purpose archive.
-use std::{fs, io::Read, path::{Path, PathBuf}};
+use std::{fs, path::{Path, PathBuf}};
+#[cfg(test)]
+use std::io::Read;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use crate::settings::{self, BackdropPref, MenuMaterial, Settings};
@@ -74,6 +76,7 @@ pub(crate) fn select(name: String, cx: &mut gpui_kit::App) {
     }).detach();
 }
 
+#[cfg(test)]
 fn member_limit(name: &str) -> Option<u64> {
     match name {
         "theme.toml" | "LICENSE" | "LICENSE.txt" | "NOTICE.txt" => Some(256 << 10),
@@ -92,6 +95,7 @@ fn member_limit(name: &str) -> Option<u64> {
     }
 }
 
+#[cfg(test)]
 pub(crate) fn install(path: &Path, root: &Path, id: &str, cancelled: &dyn Fn() -> bool) -> Result<PathBuf> {
     let target = root.join(id);
     ensure!(!target.try_exists()?, "theme folder already exists");
@@ -147,7 +151,7 @@ pub(crate) fn install(path: &Path, root: &Path, id: &str, cancelled: &dyn Fn() -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::themes_market::{install_in, remove_in};
+    use crate::themes_market::{install_in_for_test as install_in, remove_in};
 
     #[test]
     fn bundle_paths_are_closed() {
@@ -191,8 +195,9 @@ mod tests {
     #[test]
     #[ignore = "set RUSTYFILES_THEMES_MANIFEST to a local bundle catalogue"]
     fn local_bundle_catalogue() {
-        assert!(Path::new(&std::env::var("RUSTYFILES_THEMES_MANIFEST").unwrap()).is_file());
-        let list = crate::themes_market::fetch_list().unwrap();
+        let manifest = std::env::var("RUSTYFILES_THEMES_MANIFEST").unwrap();
+        assert!(Path::new(&manifest).is_file());
+        let list: crate::themes_market::ThemeList = serde_json::from_slice(&fs::read(manifest).unwrap()).unwrap();
         assert!(!list.themes.is_empty());
         let root = std::env::temp_dir().join(format!("store-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
