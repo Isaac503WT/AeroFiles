@@ -14,7 +14,7 @@ use gpui_kit::*;
 use parking_lot::Mutex;
 use rf_win::bench::{App as BenchApp, AppKind, Machine, OpenResult};
 
-use crate::bench::{AppRuns, OpenResults, OpenTest, Progress, Results};
+use crate::bench::{OpenResults, OpenTest, Progress, Results};
 use crate::settings::{self, Settings};
 use crate::t;
 use crate::theme::{self, Palette};
