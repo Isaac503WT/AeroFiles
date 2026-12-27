@@ -12,19 +12,26 @@
 //!
 //! `RUSTYFILES_ADDONS_MANIFEST` names another list (a URL, or a file path) for testing.
 
+#[cfg(test)]
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use sha2::{Digest, Sha256};
 
-pub const MANIFEST_URL: &str = "https://raw.githubusercontent.com/gelenmedya/rustyfiles/main/addons.json";
+#[allow(dead_code)]
+pub const REMOTE_CATALOG_ENABLED: bool = false;
+#[allow(dead_code)]
+pub const MANIFEST_URL: &str = "";
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
 pub struct Manifest {
     pub addons: Vec<AddonInfo>,
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
 pub struct AddonInfo {
     pub id: String,
@@ -69,12 +76,14 @@ pub struct AddonInfo {
 }
 
 /// Who made an add-on or a theme, for the badge on its card.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Maker {
     Rustyfiles,
     Community,
 }
 
+#[allow(dead_code)]
 impl Maker {
     /// The list's `by` field. Anything but "community" (a missing field, a word from a later list) is rustyfiles', so that a list
     /// that does not say is never shown as someone else's work.
@@ -86,6 +95,7 @@ impl Maker {
     }
 }
 
+#[allow(dead_code)]
 #[derive(Clone, Debug, Deserialize)]
 pub struct FileRef {
     pub url: String,
@@ -103,10 +113,12 @@ pub struct Installed {
 }
 
 /// This machine's processor as the list names it.
+#[allow(dead_code)]
 pub fn arch() -> &'static str {
     if cfg!(target_arch = "aarch64") { "arm64" } else { "x64" }
 }
 
+#[allow(dead_code)]
 impl AddonInfo {
     pub fn maker(&self) -> Maker {
         Maker::parse(self.by.as_deref())
@@ -139,6 +151,7 @@ impl AddonInfo {
 }
 
 /// A system an add-on runs on (`AddonInfo::systems`).
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum System {
     Windows,
@@ -146,6 +159,7 @@ pub enum System {
     Linux,
 }
 
+#[allow(dead_code)]
 impl System {
     /// Its name as the store shows it (a name, the same in every language).
     pub fn name(self) -> &'static str {
@@ -385,11 +399,52 @@ fn holds_an_addon(root: &Path) -> bool {
     std::fs::read_dir(root).is_ok_and(|d| d.flatten().any(|e| e.path().join(INSTALLED).is_file()))
 }
 
+/// Lists valid locally installed add-ons inside `root`, ignoring cache entries (`stats.json`, `logos/`, `shots/`).
+pub(crate) fn installed_in(root: &Path) -> Vec<(String, Installed)> {
+    let Ok(rd) = std::fs::read_dir(root) else { return Vec::new() };
+    let mut out = Vec::new();
+    for e in rd.flatten() {
+        let dir = e.path();
+        if !dir.is_dir() {
+            continue;
+        }
+        let id = e.file_name().to_string_lossy().into_owned();
+        if id.is_empty() || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            continue;
+        }
+        let Ok(bytes) = std::fs::read(dir.join(INSTALLED)) else { continue };
+        let Ok(i) = serde_json::from_slice::<Installed>(&bytes) else { continue };
+        if valid_version(&i.version) && !i.exe.contains(['/', '\\', ':']) && dir.join(&i.version).join(&i.exe).is_file() {
+            out.push((id, i));
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// Lists valid locally installed add-ons from [`root`] and [`old_root`] without touching the network.
+/// When an add-on exists in both, [`root`] takes precedence.
+pub fn installed_local() -> Vec<(String, Installed)> {
+    let mut by_id = std::collections::BTreeMap::new();
+    if let Some(old) = old_root() {
+        for (id, info) in installed_in(&old) {
+            by_id.insert(id, info);
+        }
+    }
+    if let Some(new) = root() {
+        for (id, info) in installed_in(&new) {
+            by_id.insert(id, info);
+        }
+    }
+    by_id.into_iter().collect()
+}
+
 /// The folder name of an add-on's browser extension, beside its version folders.
 const EXTENSION_DIR: &str = "extension";
 
 /// Where the browser extension of `id` is unpacked. ONE place for every version: a browser remembers an extension loaded by hand
 /// by its folder, so the folder must not move when the add-on is updated.
+#[allow(dead_code)]
 pub fn extension_dir(id: &str) -> Option<PathBuf> {
     // (an extension unpacked before the add-ons moved out of rustyfiles' folder stays there, where the browser knows it)
     if let Some(old) = old_root().map(|r| r.join(id).join(EXTENSION_DIR)).filter(|d| d.join("manifest.json").is_file())
@@ -401,18 +456,21 @@ pub fn extension_dir(id: &str) -> Option<PathBuf> {
 }
 
 /// The version of the extension unpacked in `dir` (its manifest's "version"), when there is one.
+#[allow(dead_code)]
 fn extension_version_in(dir: &Path) -> Option<String> {
     let manifest: serde_json::Value = serde_json::from_slice(&std::fs::read(dir.join(EXTENSION_DIR).join("manifest.json")).ok()?).ok()?;
     manifest.get("version")?.as_str().map(str::to_string)
 }
 
 /// The version of `id`'s extension that is unpacked, when one is.
+#[allow(dead_code)]
 pub fn extension_version(id: &str) -> Option<String> {
     extension_version_in(extension_dir(id)?.parent()?)
 }
 
 /// Brings `file` (the extension's zip), checks its SHA-256 and unpacks it into `dir`'s extension folder, in place of what was
 /// there. Gives the folder. A zip that is not the listed one, or that has no manifest.json at its top, changes nothing.
+#[cfg(test)]
 fn unpack_extension(dir: &Path, file: &FileRef, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let zip = dir.join(".extension.zip");
@@ -447,8 +505,15 @@ fn unpack_extension(dir: &Path, file: &FileRef, cancelled: &dyn Fn() -> bool) ->
     Ok(target)
 }
 
-/// Puts the browser extension of `info` ready in its folder ([`extension_dir`]): downloaded, checked, unpacked. Blocking.
-pub fn install_extension(info: &AddonInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
+/// Installing browser extensions from the remote add-on catalogue is disabled in AeroFiles.
+#[allow(dead_code)]
+pub fn install_extension(_info: &AddonInfo, _cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
+    Err("La instalación de extensiones desde el catálogo remoto está desactivada en AeroFiles.".into())
+}
+
+/// Test-only helper for unpacking a local extension zip.
+#[cfg(test)]
+pub(crate) fn install_extension_for_test(info: &AddonInfo, cancelled: &dyn Fn() -> bool) -> Result<PathBuf, String> {
     let file = info.extension.as_ref().ok_or_else(|| format!("{} has no browser extension in the list", info.name))?;
     let ext = extension_dir(&info.id).ok_or("no folder for add-ons")?;
     let dir = ext.parent().ok_or("no folder for add-ons")?;
@@ -462,6 +527,7 @@ pub fn program(id: &str) -> Option<PathBuf> {
 }
 
 /// Whether `a` is a newer version than `b` (dotted numbers; a part that is not a number counts as 0).
+#[allow(dead_code)]
 pub fn newer(a: &str, b: &str) -> bool {
     let parts = |v: &str| -> Vec<u64> { v.trim_start_matches('v').split(['.', '-']).take(3).map(|p| p.parse().unwrap_or(0)).collect() };
     parts(a) > parts(b)
@@ -469,12 +535,15 @@ pub fn newer(a: &str, b: &str) -> bool {
 
 /// How long one request may take to bring its body. It covers the WHOLE body, not a pause in it, which is why a download asks
 /// again for the rest when it runs out ([`download`]).
+#[cfg(test)]
 const BODY_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
 
+#[cfg(test)]
 fn agent() -> ureq::Agent {
     agent_with(BODY_LIMIT)
 }
 
+#[cfg(test)]
 fn agent_with(body_limit: std::time::Duration) -> ureq::Agent {
     let mut config = ureq::Agent::config_builder()
         .timeout_connect(Some(std::time::Duration::from_secs(15)))
@@ -491,6 +560,7 @@ fn agent_with(body_limit: std::time::Duration) -> ureq::Agent {
 /// a global proxy on, the add-on list still ended in "timeout: connect", because that proxy lives in Windows' settings). The
 /// environment still comes first (ALL_PROXY, HTTPS_PROXY, HTTP_PROXY; a SOCKS5 URL passes as it is), as ureq would take it, so
 /// that Windows' system proxy from the registry never overrides it.
+#[cfg(test)]
 fn proxy() -> Option<ureq::Proxy> {
     if let Some(from_env) = ureq::Proxy::try_from_env() {
         return Some(from_env);
@@ -508,7 +578,7 @@ fn proxy() -> Option<ureq::Proxy> {
 /// Windows' system proxy as a URL for [`proxy`]: `ProxyEnable` switches it on, `ProxyServer` is either `host:port` for every
 /// protocol or a `;`-separated list of `protocol=host:port`. A proxy entry is reached as plain HTTP (or SOCKS5, for `socks=`),
 /// whatever protocol it serves.
-#[cfg(windows)]
+#[cfg(all(test, windows))]
 fn windows_proxy() -> Option<String> {
     let key = windows_registry::CURRENT_USER.open(r"Software\Microsoft\Windows\CurrentVersion\Internet Settings").ok()?;
     if key.get_u32("ProxyEnable").ok()? == 0 {
@@ -519,6 +589,7 @@ fn windows_proxy() -> Option<String> {
 
 /// The proxy address out of a `ProxyServer` value: the first entry that names a usable protocol, or the bare `host:port`
 /// that counts for every protocol.
+#[cfg(test)]
 fn proxy_url(server: &str) -> Option<String> {
     for part in server.split(';') {
         let (protocol, address) = match part.trim().split_once('=') {
@@ -537,19 +608,23 @@ fn proxy_url(server: &str) -> Option<String> {
     None
 }
 
-/// Reads the list (blocking: call it off the UI thread).
+/// The remote add-on catalogue is disabled in AeroFiles.
+#[allow(dead_code)]
 pub fn fetch_manifest() -> Result<Manifest, String> {
-    let from = std::env::var("RUSTYFILES_ADDONS_MANIFEST").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| MANIFEST_URL.to_string());
-    serde_json::from_slice(&read_source(&from)?).map_err(|e| e.to_string())
+    Err("El catálogo remoto de complementos está desactivado en AeroFiles.".into())
 }
 
 /// The bytes of a list (a URL, or for testing a file path), at most 1 MB. Blocking. Shared with the themes list.
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn read_source(from: &str) -> Result<Vec<u8>, String> {
     read_source_max(from, 1 << 20)
 }
 
 /// [`read_source`] with its own size limit. A list longer than the limit is an error that says so: it was cut at the limit before,
 /// and the store's theme list (1.17 MB) came out as "EOF while parsing a string".
+#[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
     if from.starts_with("http://") || from.starts_with("https://") {
         let resp = agent().get(from).call().map_err(|e| e.to_string())?;
@@ -569,6 +644,7 @@ pub(crate) fn read_source_max(from: &str, max: u64) -> Result<Vec<u8>, String> {
 
 /// How many stars an add-on's repository has and how often its release files were downloaded: the Add-ons page shows the two
 /// beside the add-on and sorts by them.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Stats {
     pub stars: u64,
@@ -577,6 +653,7 @@ pub struct Stats {
 
 /// The `owner/name` of a GitHub repository's address; `None` for any other address (an add-on kept elsewhere has no numbers).
 /// Only the characters GitHub allows in a name pass, because the text goes into an address.
+#[cfg(test)]
 pub(crate) fn github_repo(source: &str) -> Option<String> {
     let rest = source.trim().strip_prefix("https://github.com/")?;
     let mut parts = rest.trim_end_matches('/').split('/');
@@ -590,51 +667,27 @@ pub(crate) fn github_repo(source: &str) -> Option<String> {
 }
 
 /// The stars in GitHub's answer for a repository.
+#[cfg(test)]
 fn stars_in(repo: &serde_json::Value) -> Option<u64> {
     repo.get("stargazers_count")?.as_u64()
 }
 
 /// The downloads of every file of every release in one page of GitHub's list of releases.
+#[cfg(test)]
 fn downloads_in(releases: &serde_json::Value) -> Option<u64> {
     let files = releases.as_array()?.iter().flat_map(|r| r.get("assets").and_then(|a| a.as_array()).into_iter().flatten());
     Some(files.filter_map(|a| a.get("download_count")?.as_u64()).sum())
 }
 
-/// One answer of GitHub's API, at most 8 MB (a page of a hundred releases with their files is about 1 MB).
-fn github_json(path: &str) -> Result<serde_json::Value, String> {
-    let resp = agent_with(std::time::Duration::from_secs(20))
-        .get(format!("https://api.github.com/{path}"))
-        .header("User-Agent", concat!("rustyfiles/", env!("CARGO_PKG_VERSION")))
-        .header("Accept", "application/vnd.github+json")
-        .call()
-        .map_err(|e| e.to_string())?;
-    if resp.status().as_u16() != 200 {
-        return Err(format!("HTTP {}", resp.status().as_u16()));
-    }
-    let mut v = Vec::new();
-    resp.into_body().into_reader().take(8 << 20).read_to_end(&mut v).map_err(|e| e.to_string())?;
-    serde_json::from_slice(&v).map_err(|e| e.to_string())
+/// Remote GitHub stats for add-ons are disabled in AeroFiles.
+#[allow(dead_code)]
+pub fn fetch_stats(_source: &str) -> Result<Stats, String> {
+    Err("Las estadísticas remotas de complementos están desactivadas en AeroFiles.".into())
 }
 
-/// The numbers of the repository at `source`, from GitHub (blocking: call it off the UI thread). GitHub answers a computer
-/// without an account sixty times an hour, and each add-on costs two questions (one more for every hundred releases), so the
-/// page keeps what it read ([`keep_stats`]) and asks again only now and then.
-pub fn fetch_stats(source: &str) -> Result<Stats, String> {
-    let repo = github_repo(source).ok_or("not a GitHub repository")?;
-    let stars = stars_in(&github_json(&format!("repos/{repo}"))?).ok_or("no star count in the answer")?;
-    let mut downloads = 0;
-    for page in 1..=5 {
-        let list = github_json(&format!("repos/{repo}/releases?per_page=100&page={page}"))?;
-        downloads += downloads_in(&list).ok_or("no release list in the answer")?;
-        if list.as_array().map_or(0, Vec::len) < 100 {
-            break;
-        }
-    }
-    Ok(Stats { stars, downloads })
-}
-
-/// The numbers read last, by add-on id, and how old that reading is: kept beside the add-ons, so the page shows them at once and
-/// with no connection.
+/// The numbers read last, by add-on id, and how old that reading is (test-only helper; production never reads `stats.json`).
+#[cfg(test)]
+#[allow(dead_code)]
 pub fn kept_stats() -> (std::collections::HashMap<String, Stats>, Option<std::time::Duration>) {
     let Some(path) = root().map(|r| r.join(STATS)) else { return Default::default() };
     let kept = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
@@ -642,7 +695,9 @@ pub fn kept_stats() -> (std::collections::HashMap<String, Stats>, Option<std::ti
     (kept, age)
 }
 
-/// Keeps the numbers for [`kept_stats`].
+/// Keeps the numbers for [`kept_stats`] (test-only helper; production never writes `stats.json`).
+#[cfg(test)]
+#[allow(dead_code)]
 pub fn keep_stats(stats: &std::collections::HashMap<String, Stats>) {
     let Some(dir) = root() else { return };
     let _ = std::fs::create_dir_all(&dir);
@@ -650,9 +705,11 @@ pub fn keep_stats(stats: &std::collections::HashMap<String, Stats>) {
 }
 
 /// The file of [`kept_stats`] in the add-ons' folder.
+#[cfg(test)]
 const STATS: &str = "stats.json";
 
 /// Where a download is written: the file, the hash of what is in it and how much that is.
+#[cfg(test)]
 struct Sink<'a> {
     out: std::fs::File,
     hash: Sha256,
@@ -660,6 +717,7 @@ struct Sink<'a> {
     progress: &'a dyn Fn(u64),
 }
 
+#[cfg(test)]
 impl Sink<'_> {
     fn take(&mut self, bytes: &[u8]) -> Result<(), String> {
         std::io::Write::write_all(&mut self.out, bytes).map_err(|e| e.to_string())?;
@@ -682,6 +740,7 @@ impl Sink<'_> {
 }
 
 /// How one request for a file ended: the server sent all it had, or the transfer broke off (with the reason).
+#[cfg(test)]
 enum Got {
     All,
     Cut(String),
@@ -689,6 +748,7 @@ enum Got {
 
 /// One request for `url` from the byte the sink stands at. A transfer that breaks off is not an error here: the caller asks again
 /// from where it stopped.
+#[cfg(test)]
 fn fetch(url: &str, sink: &mut Sink, body_limit: std::time::Duration, cancelled: &dyn Fn() -> bool) -> Result<Got, String> {
     let from = sink.done;
     let mut req = agent_with(body_limit).get(url);
@@ -719,21 +779,16 @@ fn fetch(url: &str, sink: &mut Sink, body_limit: std::time::Duration, cancelled:
 }
 
 /// How many requests in a row may bring nothing new before a download is given up.
+#[cfg(test)]
 const DRY_TRIES: u32 = 3;
 
-/// The bytes of `url` (a URL, or for testing a file path) into `to`, with the bytes so far told to `progress`; the SHA-256 of what
-/// was written. `total` is the size the list names (0: not known).
-///
-/// A TRANSFER THAT BREAKS OFF IS CONTINUED (issue 1042: "timeout: receive body" at every try, on a connection that brings 50 to
-/// 300 KB/s). The time limit of a request covers its whole body, so a 7 MB file never arrived within it, and each try began again
-/// from nothing. Now the next request asks for the rest (`Range`), the file and its hash go on from where they stood, and the
-/// download is given up only when [`DRY_TRIES`] requests in a row bring nothing. The SHA-256 check afterwards is unchanged, so a
-/// file put together wrongly is still refused.
+#[cfg(test)]
 pub(crate) fn download(url: &str, to: &Path, total: u64, progress: &dyn Fn(u64), cancelled: &dyn Fn() -> bool) -> Result<String, String> {
     download_within(BODY_LIMIT, url, to, total, progress, cancelled)
 }
 
 /// [`download`] with the time one request may take (the tests use a short one).
+#[cfg(test)]
 fn download_within(body_limit: std::time::Duration, url: &str, to: &Path, total: u64, progress: &dyn Fn(u64), cancelled: &dyn Fn() -> bool) -> Result<String, String> {
     let out = std::fs::File::create(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let mut sink = Sink { out, hash: Sha256::new(), done: 0, progress };
@@ -774,9 +829,15 @@ fn download_within(body_limit: std::time::Duration, url: &str, to: &Path, total:
     Ok(sink.hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
-/// Installs (or updates to) `info`'s version for this machine: download, SHA-256 check, unpack beside any older version, switch
-/// `installed.json`, remove the older versions. Blocking.
-pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<Installed, String> {
+/// Installing add-ons from the remote catalogue is disabled in AeroFiles.
+#[allow(dead_code)]
+pub fn install(_info: &AddonInfo, _progress: &dyn Fn(u64, u64), _cancelled: &dyn Fn() -> bool) -> Result<Installed, String> {
+    Err("La instalación desde el catálogo remoto de complementos está desactivada en AeroFiles.".into())
+}
+
+/// Test-only local add-on installer to preserve SHA-256 and atomic-switch tests without enabling remote downloads.
+#[cfg(test)]
+pub(crate) fn install_for_test(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn() -> bool) -> Result<Installed, String> {
     let file = info.file().ok_or_else(|| format!("no {} build of {}", arch(), info.name))?;
     if !valid_version(&info.version) {
         return Err(format!("the list names a version that is no plain version: {:?}", info.version));
@@ -790,8 +851,6 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
         Ok(s) => s,
         Err(e) => {
             let _ = std::fs::remove_file(&zip);
-            // (nothing of an add-on that never arrived stays behind: an empty folder looked like a half install, issue 1042.
-            // `remove_dir` takes an empty folder only, so an installed version is safe)
             let _ = std::fs::remove_dir(&dir);
             return Err(e);
         }
@@ -818,25 +877,21 @@ pub fn install(info: &AddonInfo, progress: &dyn Fn(u64, u64), cancelled: &dyn Fn
     std::fs::rename(&staging, &target).map_err(|e| e.to_string())?;
     let now = Installed { version: info.version.clone(), exe };
     std::fs::write(dir.join(INSTALLED), serde_json::to_vec_pretty(&now).unwrap_or_default()).map_err(|e| e.to_string())?;
-    // the older versions (one still running keeps its files until it ends: what cannot be removed now is left)
     if let Ok(rd) = std::fs::read_dir(&dir) {
         for e in rd.flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            // (the browser extension's folder is no version: it stays where the browser knows it)
             if e.path().is_dir() && n != info.version && n != EXTENSION_DIR && !n.starts_with('.') {
                 let _ = std::fs::remove_dir_all(e.path());
             }
         }
     }
-    // an extension put ready before goes with the program's version (in the same folder, so the browser keeps it)
     if extension_version(&info.id).is_some()
         && info.extension.is_some()
-        && let Err(e) = install_extension(info, cancelled)
+        && let Err(e) = install_extension_for_test(info, cancelled)
     {
         log::warn!("add-on {}: its browser extension was not brought up to {}: {e}", info.id, info.version);
     }
     CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    // (the Start menu entry names the version's folder: it follows the new one)
     sync_start_entries();
     Ok(now)
 }
@@ -1298,16 +1353,16 @@ mod tests {
         let sha: String = Sha256::digest(std::fs::read(&zip).unwrap()).iter().map(|b| format!("{b:02x}")).collect();
         let mut info = AddonInfo { id: "demo".into(), name: "Demo".into(), version: "0.1.0".into(), license: "MIT".into(), source: String::new(), extension: None, files: Default::default(), experimental: false, by: None, author: None, icon: None, summary: None, description: None, usage: None, screenshots: Vec::new() };
         info.files.insert(arch().into(), FileRef { url: zip.display().to_string(), sha256: "00".into(), size: 0 });
-        let err = install(&info, &|_, _| {}, &|| false).unwrap_err();
+        let err = install_for_test(&info, &|_, _| {}, &|| false).unwrap_err();
         assert!(err.contains("SHA-256"), "{err}");
         assert!(installed("demo").is_none(), "nothing installed from a wrong file");
         info.files.get_mut(arch()).unwrap().sha256 = sha.to_uppercase();
-        let got = install(&info, &|_, _| {}, &|| false).unwrap();
+        let got = install_for_test(&info, &|_, _| {}, &|| false).unwrap();
         assert_eq!(installed("demo"), Some(got));
         assert!(program("demo").unwrap().ends_with("0.1.0/demo.exe") || program("demo").unwrap().ends_with(r"0.1.0\demo.exe"));
         // an update replaces it and the old version's folder goes
         info.version = "0.2.0".into();
-        install(&info, &|_, _| {}, &|| false).unwrap();
+        install_for_test(&info, &|_, _| {}, &|| false).unwrap();
         assert_eq!(installed("demo").unwrap().version, "0.2.0");
         assert!(!root().unwrap().join("demo").join("0.1.0").exists());
         remove("demo").unwrap();

@@ -169,7 +169,7 @@ pub static SUBS: [SubInfo; 48] = [
     s(Sub::LookWindow, Cat::Look, L::Eye, "Pencere", "DirectLook'u açma, penceresi ve davranışı", true),
     s(Sub::LookContent, Cat::Look, L::FileText, "İçerik", "Resim zemini, videolar, metin", true),
     s(Sub::LookTypes, Cat::Look, L::FileType, "Önizlenecek dosyalar", "Hangi dosyaların önizleneceği", true),
-    s(Sub::Addons, Cat::Addons, L::Package, "Eklenti mağazası", "Eklentileri ve temaları kurma, kaldırma", true),
+    s(Sub::Addons, Cat::Addons, L::Package, "Kurulu eklentiler", "Kurulu eklentileri görüntüleme ve kaldırma", true),
     s(Sub::Ferry, Cat::Addons, L::Send, "Ferry", "Yakındaki cihazlara dosya gönderme", true),
     s(Sub::Organizer, Cat::Addons, L::WandSparkles, "Dosya düzenleyici", "Klasörleri kurallarla düzenleme", true),
     s(Sub::Performance, Cat::Advanced, L::Gauge, "Performans", "Performans bilgisi", true),
@@ -220,8 +220,23 @@ pub fn subs(cat: Cat) -> Vec<&'static SubInfo> {
 
 /// A category's sub-pages visible for the current Settings mode (`show_experimental`: false hides extras outside core explorer).
 pub fn subs_for_mode(cat: Cat, show_experimental: bool) -> Vec<&'static SubInfo> {
+    subs_for_mode_with(cat, show_experimental, crate::addons::any_installed())
+}
+
+/// Pure version of [`subs_for_mode`]. `Sub::Addons` is shown only when at least one local add-on is already installed
+/// (so users can inspect or remove it without exposing the disabled remote store).
+pub fn subs_for_mode_with(cat: Cat, show_experimental: bool, has_installed_addons: bool) -> Vec<&'static SubInfo> {
     SUBS.iter()
-        .filter(|i| i.cat == cat && i.ready && on_this_system(i.sub) && (show_experimental || !is_experimental(i.sub)))
+        .filter(|i| {
+            i.cat == cat
+                && i.ready
+                && on_this_system(i.sub)
+                && if i.sub == Sub::Addons {
+                    has_installed_addons
+                } else {
+                    show_experimental || !is_experimental(i.sub)
+                }
+        })
         .collect()
 }
 
