@@ -3,8 +3,8 @@
 Estado: **Pendiente** (job no bloqueante).  
 No se ha modificado `crates/rustdecoder` ni se ha desactivado ninguna de sus pruebas.
 
-- **Referencia de CI:** Run `51901843819`, Job `160466891971` (`cargo test -p rustdecoder --no-fail-fast`)
-- **Commit evaluado:** `48ed10a6` (rama `hardening/safety-reliability`)
+- **Referencia histórica inicial de CI:** Run `51901843819`, Job `160466891971` (`cargo test -p rustdecoder --no-fail-fast`) — commit `48ed10a6` (rama `hardening/safety-reliability`).
+- **Última corrida completada de CI:** Run `52064053900` / Job `160983481580` (`main`) y Run `52065792832` / Job `160988984259` (`v0.7.1`) — commit `5251e415`. Fallaron **`audio_codecs`, `gpu_av1`, `player` y `present`**; **`prores` pasó**.
 - **Entorno CI:** `windows-latest`, FFmpeg `7.1.1`
 - **Job bloqueante principal:** `Build & unit tests (Windows)` — **en verde** (excluye `rustdecoder`).
 
@@ -16,7 +16,7 @@ No se ha modificado `crates/rustdecoder` ni se ha desactivado ninguna de sus pru
 | `gpu_av1` | `9 passed; 12 failed` | 12 pruebas SVT-AV1 / rav1e | `Unknown encoder 'libsvtav1'`, `Unknown encoder 'librav1e'`, `Unrecognized option 'svtav1-params'` |
 | `player` | `12 passed; 8 failed` | 8 pruebas de `seek_*` (`dnxhr`, `h264`, `hevc`, `prores`) | Sin adaptador GPU hardware / D3D11 en `Microsoft Basic Render Driver` (`0x887A0004`) |
 | `present` | `8 passed; 1 failed` | `hlg_grey_is_tone_mapped` | Sin adaptador decodificador en `Microsoft Basic Render Driver` (`0x887A0004`); resultado `grey 0 and 0` |
-| `prores` | `12 passed; 1 failed` | `prores_speed_1080p_hq` | `too slow: 7.98414887407222` (fps en el runner CI) |
+| `prores` | Pasó en última corrida (`5251e415`) · Histórico: `12 passed; 1 failed` (`51901843819`) | `prores_speed_1080p_hq` (intermitente) | Histórico: `too slow: 7.98414887407222` (sensible a la carga del runner CI; puede repetirse) |
 
 ## Detalle exacto por target (según el log de CI)
 
@@ -73,8 +73,9 @@ No se ha modificado `crates/rustdecoder` ni se ha desactivado ninguna de sus pru
   0
   ```
 
-### 5. `prores` (`12 passed; 1 failed`)
-- **Prueba:** `prores_speed_1080p_hq` (`crates\rustdecoder\tests\prores.rs:421:13`)
+### 5. `prores` (pasó en última corrida `5251e415` · histórico: `12 passed; 1 failed`)
+- **Estado actual:** en la última corrida completada del CI (commit `5251e415`: Run `52064053900` / `52065792832`), **`prores` pasó**. Se conserva el registro histórico inferior porque la prueba de umbral de velocidad (`prores_speed_1080p_hq`) depende de la carga del runner de CI y puede volver a fallar de forma intermitente.
+- **Prueba (histórico Run `51901843819`):** `prores_speed_1080p_hq` (`crates\rustdecoder\tests\prores.rs:421:13`)
 - **Log exacto:**
   ```text
   1080p 422 HQ (0.97 MB per frame, 193 Mbit/s at 25 fps): 1 thread(s): 9.1 fps
