@@ -746,4 +746,9 @@ mod tests {
         assert!(downloading(&[json!({"totalLength": "0", "completedLength": "0"})]));
         assert!(downloading(&[json!({"totalLength": 100, "completedLength": 99})]));
     }
+
+    #[test]
+    fn addon_update_banner_stays_disabled() {
+        assert!(super::update_waiting().is_none());
+    }
 }

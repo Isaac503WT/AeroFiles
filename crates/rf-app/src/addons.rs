@@ -1383,4 +1383,57 @@ mod tests {
         let old: Manifest = serde_json::from_str(r#"{"addons":[{"id":"x","name":"X","version":"1.0.0","license":"MIT","source":""}]}"#).unwrap();
         assert!(old.addons[0].summary.is_none() && old.addons[0].screenshots.is_empty());
     }
+
+    #[test]
+    fn remote_addon_catalogue_is_disabled_and_never_uses_gelenmedya() {
+        assert!(!REMOTE_CATALOG_ENABLED);
+        assert!(MANIFEST_URL.is_empty());
+        assert!(!MANIFEST_URL.contains("gelenmedya"));
+        assert!(fetch_manifest().is_err());
+        assert!(fetch_stats("https://github.com/gelenmedya/hyperdownload").is_err());
+        let dummy = AddonInfo {
+            id: "demo".into(),
+            name: "Demo".into(),
+            version: "1.0.0".into(),
+            license: "MIT".into(),
+            source: String::new(),
+            files: Default::default(),
+            extension: None,
+            experimental: false,
+            by: None,
+            author: None,
+            icon: None,
+            summary: None,
+            description: None,
+            usage: None,
+            screenshots: Vec::new(),
+        };
+        assert!(install(&dummy, &|_, _| {}, &|| false).is_err());
+        assert!(install_extension(&dummy, &|| false).is_err());
+    }
+
+    #[test]
+    fn installed_in_detects_local_addons_ignores_caches_and_preserves_files() {
+        let root = std::env::temp_dir().join(format!("rf-addons-local-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("logos")).unwrap();
+        std::fs::create_dir_all(root.join("shots")).unwrap();
+        std::fs::write(root.join("stats.json"), b"{}").unwrap();
+        std::fs::write(root.join("logos").join("demo.png"), b"png").unwrap();
+        std::fs::write(root.join("shots").join("x.png"), b"png").unwrap();
+
+        let demo = root.join("demo");
+        let exe = demo.join("0.1.0").join("demo.exe");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, b"MZ").unwrap();
+        std::fs::write(demo.join(INSTALLED), br#"{"version":"0.1.0","exe":"demo.exe"}"#).unwrap();
+
+        let found = installed_in(&root);
+        assert_eq!(found, vec![("demo".to_string(), Installed { version: "0.1.0".into(), exe: "demo.exe".into() })]);
+        assert!(exe.is_file(), "discovering installed add-ons must never delete them");
+
+        std::fs::remove_dir_all(&demo).unwrap();
+        assert!(installed_in(&root).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

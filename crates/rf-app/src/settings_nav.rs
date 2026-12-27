@@ -478,4 +478,13 @@ mod tests {
         assert!(subs_for_mode(Cat::Addons, false).is_empty());
         assert!(!subs_for_mode(Cat::Addons, true).is_empty());
     }
+
+    #[test]
+    fn addons_page_is_hidden_when_nothing_installed_and_visible_when_installed() {
+        let has = |show_exp, installed| subs_for_mode_with(Cat::Addons, show_exp, installed).iter().any(|i| i.sub == Sub::Addons);
+        assert!(!has(false, false));
+        assert!(!has(true, false));
+        assert!(has(false, true));
+        assert!(has(true, true));
+    }
 }

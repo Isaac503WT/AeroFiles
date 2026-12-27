@@ -258,4 +258,35 @@ mod tests {
         assert!(remove_in(&root, r"..\x").is_err());
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn remote_theme_catalogue_is_disabled_while_builtin_and_local_themes_work() {
+        assert!(!REMOTE_CATALOG_ENABLED);
+        assert!(MANIFEST_URL.is_empty());
+        assert!(!MANIFEST_URL.contains("gelenmedya"));
+        assert!(fetch_list().is_err());
+
+        let base = scratch("disabled");
+        let dummy = ThemeInfo {
+            id: "demo".into(),
+            name: "Demo".into(),
+            author: None,
+            by: None,
+            appearance: None,
+            version: "1".into(),
+            description: String::new(),
+            colors: vec![],
+            preview: None,
+            file: FileRef { url: "https://example.invalid/theme.toml".into(), sha256: "00".repeat(32), size: 0 },
+        };
+        assert!(install_in(&base, &dummy, &|| false).is_err());
+        assert!(!installed_in(&base, "demo"));
+
+        assert_eq!(crate::themes::builtin_swatches().len(), 15);
+        let local = base.join("local-demo");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::write(local.join("theme.toml"), "[dark]\naccent = \"#FFAA00\"\n").unwrap();
+        assert!(crate::themes::load(&local, "local-demo").has_overrides());
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
