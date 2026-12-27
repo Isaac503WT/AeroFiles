@@ -1,12 +1,12 @@
 ﻿{
-    "version": "0.7.0",
+    "version": "0.7.1",
     "description": "Fast GPU-accelerated Windows file explorer built with Rust and GPUI.",
     "homepage": "https://isaac503wt.github.io/AeroFiles/",
     "license": "MIT",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.0/AeroFiles-Portable-x64.zip",
-            "hash": "2ea9b3ec2af6beaee4b2f98b8b97c15b70ea9f58285ae1e9602c1cdcc660d4ec",
+            "url": "https://github.com/Isaac503WT/AeroFiles/releases/download/v0.7.1/AeroFiles-Portable-x64.zip",
+            "hash": "0221f957e57c88225cce52d1bca293b74e11d4826cd298a5352db7ee9dab1f4e",
             "extract_dir": "AeroFiles"
         }
     },
