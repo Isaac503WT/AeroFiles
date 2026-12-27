@@ -1,5 +1,7 @@
 //! A store bundle is data only. Never extract paths supplied by a general-purpose archive.
-use std::{fs, io::Read, path::{Path, PathBuf}};
+use std::{fs, path::{Path, PathBuf}};
+#[cfg(test)]
+use std::io::Read;
 use anyhow::{ensure, Result};
 use serde::{Deserialize, Serialize};
 use crate::settings::{self, BackdropPref, MenuMaterial, Settings};
