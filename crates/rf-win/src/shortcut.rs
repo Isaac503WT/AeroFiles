@@ -71,6 +71,38 @@ pub fn create(link_path: &Path, target: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Creates (or overwrites) `link_path` pointing at `target` with explicit arguments,
+/// optional working directory, and window show state (`SHOW_WINDOW_CMD`, e.g. `7` for
+/// `SW_SHOWMINNOACTIVE`), without going through PowerShell or any shell interpreter.
+pub fn create_with_args(
+    link_path: &Path,
+    target: &Path,
+    args: &str,
+    working_dir: Option<&Path>,
+    show_cmd: i32,
+) -> anyhow::Result<()> {
+    ensure_com();
+    unsafe {
+        let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let t = wide(target);
+        link.SetPath(PCWSTR(t.as_ptr()))?;
+        if !args.is_empty() {
+            let aw = wide(args);
+            link.SetArguments(PCWSTR(aw.as_ptr()))?;
+        }
+        let dir = working_dir.or_else(|| if target.is_dir() { Some(target) } else { target.parent() });
+        if let Some(d) = dir.filter(|d| !d.as_os_str().is_empty()) {
+            let dw = wide(d);
+            let _ = link.SetWorkingDirectory(PCWSTR(dw.as_ptr()));
+        }
+        let _ = link.SetShowCmd(SHOW_WINDOW_CMD(show_cmd));
+        let file: IPersistFile = link.cast()?;
+        let l = wide(link_path);
+        file.Save(PCWSTR(l.as_ptr()), true)?;
+    }
+    Ok(())
+}
+
 /// Creates (or overwrites) `link_path` pointing at a shell item that has no file of its own, named by its parsing name: an app of "All
 /// apps" (`shell:AppsFolder\<AppUserModelID>`, a packaged app such as Claude or Calculator). This is the shortcut Windows' own Start makes
 /// when such an app is dragged onto the desktop: it holds the item's ID list, and opening it starts the app.
@@ -319,6 +351,23 @@ mod tests {
         assert!(info.args.is_empty());
         assert!(same(&info.working_dir, &dir), "{:?} vs {:?}", info.working_dir, dir);
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn create_with_args_then_resolve() {
+        let dir = std::env::temp_dir().join(format!("rf-lnk-args-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("tool.exe");
+        std::fs::write(&target, b"x").unwrap();
+        let lnk = dir.join("tool.lnk");
+        create_with_args(&lnk, &target, "mount gdrive: G: --volname \"Google Drive\"", Some(&dir), 7).unwrap();
+        let info = resolve(&lnk).unwrap();
+        let same = |a: &std::path::Path, b: &std::path::Path| std::fs::canonicalize(a).unwrap() == std::fs::canonicalize(b).unwrap();
+        assert!(same(&info.target, &target));
+        assert_eq!(info.args, "mount gdrive: G: --volname \"Google Drive\"");
+        assert!(same(&info.working_dir, &dir));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

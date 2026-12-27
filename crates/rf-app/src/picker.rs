@@ -1524,10 +1524,24 @@ mod tests {
 }
 
 /// Appends a line to `%LOCALAPPDATA%/rustyfiles/dialog.log` (where the dialog DLL logs).
+/// Respects `RUSTYFILES_CONFIG_DIR` and redirects to a temp file in unit tests.
 fn dialog_log(line: &str) {
     use std::io::Write;
-    let Some(dir) = std::env::var_os("LOCALAPPDATA") else { return };
-    let path = PathBuf::from(dir).join("rustyfiles").join("dialog.log");
+    let dir = {
+        #[cfg(test)]
+        {
+            Some(std::env::temp_dir().join(format!("aerofiles-picker-test-{}", std::process::id())))
+        }
+        #[cfg(not(test))]
+        {
+            std::env::var_os("RUSTYFILES_CONFIG_DIR")
+                .filter(|d| !d.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("rustyfiles")))
+        }
+    };
+    let Some(dir) = dir else { return };
+    let path = dir.join("dialog.log");
     let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     if let Ok(mut f) = std::fs::OpenOptions::new().append(true).open(&path) {
         let _ = writeln!(f, "{secs} rustyfiles[{}] app {} {line}", std::process::id(), env!("CARGO_PKG_VERSION"));

@@ -41,16 +41,37 @@ jobs:
       - name: Check core crates
         run: cargo check -p rf-app -p rf-launcher -p rf-elevate -p rf-dialog
 
-      - name: Run unit tests (rf-core, rf-i18n, rf-win)
-        run: cargo test -p rf-core -p rf-i18n -p rf-win --lib
+      - name: Run full workspace test suite (Windows, blocking)
+        run: cargo test --workspace --exclude rustdecoder
 
-      - name: Run focused unit tests (rf-app)
+  rustdecoder:
+    name: rustdecoder tests (non-blocking, FFmpeg 7.1.1)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install pinned FFmpeg 7.1.1
+        shell: pwsh
         run: |
-          cargo test -p rf-app --lib themes::tests
-          cargo test -p rf-app --lib gdrive::tests
-          cargo test -p rf-app --lib places::google_drive_mount_tests
-          cargo test -p rf-app --lib settings_nav::tests
-          cargo test -p rf-app --lib settings_reset::tests
-          cargo test -p rf-app --lib bulk_rename::tests
-          cargo test -p rf-app --lib rules::tests
-          cargo test -p rf-app --lib installer::tests
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg-7.1.1.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $bin = (Get-ChildItem -Path $dir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).DirectoryName
+          if (-not $bin) { throw "ffmpeg.exe not found after extracting pinned archive" }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $bin "ffmpeg.exe") -version | Select-Object -First 2
+
+      - name: Run rustdecoder test suite
+        run: cargo test -p rustdecoder --no-fail-fast

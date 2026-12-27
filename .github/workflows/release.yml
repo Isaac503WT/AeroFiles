@@ -7,16 +7,76 @@ on:
   workflow_dispatch:
     inputs:
       tag_name:
-        description: "Release tag (e.g. v0.6.0 or v0.6.0-beta.1)"
+        description: "Release tag (e.g. v0.7.0 or v0.7.0-beta.1)"
         required: true
-        default: "v0.6.0"
+        default: "v0.7.0"
 
 permissions:
   contents: write
 
 jobs:
+  safety-tests:
+    name: Safety & workspace tests (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Expose Windows SDK rc.exe
+        shell: pwsh
+        run: |
+          $rc = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\rc.exe" -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if ($rc) {
+            "$($rc.DirectoryName)" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+            "RC=$($rc.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          }
+
+      - name: Run full workspace test suite (Windows, blocking)
+        run: cargo test --workspace --exclude rustdecoder
+
+  rustdecoder-tests:
+    name: rustdecoder tests (non-blocking, FFmpeg 7.1.1)
+    runs-on: windows-latest
+    continue-on-error: true
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install pinned FFmpeg 7.1.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $zip = Join-Path $env:RUNNER_TEMP "ffmpeg-7.1.1.zip"
+          $dir = Join-Path $env:RUNNER_TEMP "ffmpeg"
+          Invoke-WebRequest -Uri "https://github.com/GyanD/codexffmpeg/releases/download/7.1.1/ffmpeg-7.1.1-essentials_build.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dir -Force
+          $bin = (Get-ChildItem -Path $dir -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1).DirectoryName
+          if (-not $bin) { throw "ffmpeg.exe not found after extracting pinned archive" }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          & (Join-Path $bin "ffmpeg.exe") -version | Select-Object -First 2
+
+      - name: Run rustdecoder test suite
+        run: cargo test -p rustdecoder --no-fail-fast
+
   build-release:
     name: AeroFiles Release (x64)
+    needs: safety-tests
     runs-on: windows-latest
     timeout-minutes: 60
 
@@ -60,6 +120,10 @@ jobs:
           if ($codeVer -ne $tagBase) {
             throw "Version mismatch: tag '$tag' ($tagBase) != AEROFILES_VERSION ($codeVer)"
           }
+          if ($installerRs -notmatch 'pub const UPDATE_SIGNING_PUBLIC_KEY_HEX:\s*Option<&str>\s*=\s*Some\("([0-9a-fA-F]{64})"\)') {
+            throw "UPDATE_SIGNING_PUBLIC_KEY_HEX must be set to Some(\"<64-hex>\") before building a release"
+          }
+          Write-Host "[OK] Ed25519 public key configured: $($Matches[1])"
           "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "version=$tagBase" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "prerelease=$($isPrerelease.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -145,6 +209,7 @@ jobs:
           $portable = Get-FileHash -Algorithm SHA256 "dist/out/AeroFiles-Portable-x64.zip"
           $setup = Get-FileHash -Algorithm SHA256 "dist/out/AeroFiles-Setup-x64.exe"
           @(
+            "# version: ${{ steps.meta.outputs.version }}",
             "$($portable.Hash.ToLowerInvariant())  AeroFiles-Portable-x64.zip",
             "$($setup.Hash.ToLowerInvariant())  AeroFiles-Setup-x64.exe"
           ) | Set-Content -Path "dist/out/SHA256SUMS.txt" -Encoding ASCII
@@ -184,6 +249,8 @@ jobs:
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: AeroFiles ${{ steps.meta.outputs.tag }}
+          # Kept as draft until the maintainer signs SHA256SUMS.txt locally, uploads SHA256SUMS.txt.sig, and publishes manually.
+          draft: true
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: |
             dist/out/AeroFiles-Portable-x64.zip

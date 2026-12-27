@@ -191,13 +191,7 @@ impl BulkRename {
 
     fn recompute(&mut self, cx: &mut Context<Self>) {
         let spec = self.spec(cx);
-        let mut results = rename::compute(&self.items, &spec);
-        for &idx in &self.excluded {
-            if let (Some(slot), Some(name)) = (results.get_mut(idx), self.names.get(idx)) {
-                *slot = Ok(name.clone());
-            }
-        }
-        self.results = results;
+        self.results = compute_with_exclusions(&self.items, &self.names, &spec, &self.excluded);
         cx.notify();
     }
 
@@ -242,14 +236,69 @@ impl BulkRename {
     }
 }
 
-/// Executes the swap-safe plan; returns one message per failure.
+/// Computes preview results for active rows while treating excluded rows as existing siblings
+/// so collisions against kept (excluded) files are always detected.
+fn compute_with_exclusions(
+    items: &[RenameItem],
+    names: &[String],
+    spec: &RenameSpec,
+    excluded: &HashSet<usize>,
+) -> Vec<Result<String, RenameError>> {
+    if excluded.is_empty() {
+        return rename::compute(items, spec);
+    }
+    let mut active_indices = Vec::with_capacity(items.len());
+    let mut active_items = Vec::with_capacity(items.len());
+    let mut active_spec = spec.clone();
+    for (idx, it) in items.iter().enumerate() {
+        if excluded.contains(&idx) {
+            if let Some(name) = names.get(idx) {
+                active_spec.existing.push(name.clone());
+            }
+        } else {
+            active_indices.push(idx);
+            active_items.push(it.clone());
+        }
+    }
+    let active_results = rename::compute(&active_items, &active_spec);
+    let mut full: Vec<Result<String, RenameError>> = names.iter().cloned().map(Ok).collect();
+    for (idx, res) in active_indices.into_iter().zip(active_results) {
+        if let Some(slot) = full.get_mut(idx) {
+            *slot = res;
+        }
+    }
+    full
+}
+
+/// Executes the swap-safe plan and records a single atomic `UndoOp::BulkRenamed`.
 pub(crate) fn run_plan(dir: &std::path::Path, pairs: &[(String, String)]) -> Vec<String> {
+    run_plan_inner(dir, pairs, true)
+}
+
+/// Executes the swap-safe plan without pushing to the undo stack (used by undo/redo).
+pub(crate) fn run_plan_no_undo(dir: &std::path::Path, pairs: &[(String, String)]) -> Vec<String> {
+    run_plan_inner(dir, pairs, false)
+}
+
+fn run_plan_inner(dir: &std::path::Path, pairs: &[(String, String)], record_undo: bool) -> Vec<String> {
+    // Revalidate on disk right before executing so a file created after opening the modal
+    // cannot collide mid-batch.
+    let olds: HashSet<String> = pairs.iter().map(|(o, _)| o.to_lowercase()).collect();
+    for (old, new) in pairs {
+        if old == new {
+            continue;
+        }
+        if !olds.contains(&new.to_lowercase()) && std::fs::symlink_metadata(dir.join(new)).is_ok() {
+            return vec![format!("{old} → {new}: {}", crate::i18n::td(&RenameError::Exists.to_string()))];
+        }
+    }
+
     let pid = std::process::id();
     let tmp = |i: usize| {
         let mut n = 0;
         loop {
             let name = format!("~rf{pid}_{i}_{n}.tmp");
-            if !dir.join(&name).exists() {
+            if std::fs::symlink_metadata(dir.join(&name)).is_err() {
                 return name;
             }
             n += 1;
@@ -265,6 +314,7 @@ pub(crate) fn run_plan(dir: &std::path::Path, pairs: &[(String, String)]) -> Vec
         }
     }
     let mut errors = Vec::new();
+    let mut succeeded: Vec<(String, String)> = Vec::new();
     let mut dead: HashSet<String> = HashSet::new(); // temp names that never got created
     for s in steps {
         if dead.contains(&s.from) {
@@ -283,8 +333,11 @@ pub(crate) fn run_plan(dir: &std::path::Path, pairs: &[(String, String)]) -> Vec
             }
         } else if !temp_names.contains(&s.to) {
             let from = orig_of_tmp.get(&s.from).cloned().unwrap_or_else(|| s.from.clone());
-            crate::undo::push(crate::undo::UndoOp::Renamed { from: dir.join(from), to: dir.join(&s.to) });
+            succeeded.push((from, s.to));
         }
+    }
+    if record_undo && !succeeded.is_empty() {
+        crate::undo::push(crate::undo::UndoOp::BulkRenamed { dir: dir.to_path_buf(), pairs: succeeded });
     }
     errors
 }
@@ -734,6 +787,87 @@ mod tests {
         assert!(!errs.is_empty(), "locked swap must report errors");
         assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"alpha");
         assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"beta");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a4_bulk_rename_55_files_must_push_single_atomic_undo_entry() {
+        let _guard = crate::undo::UNDO_TEST_LOCK.lock();
+        crate::undo::clear_for_test();
+        let dir = std::env::temp_dir().join(format!("rf-bulkrename-a4-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut pairs = Vec::with_capacity(55);
+        for i in 0..55 {
+            let old = format!("f{i:02}.txt");
+            let new = format!("g{i:02}.txt");
+            std::fs::write(dir.join(&old), b"x").unwrap();
+            pairs.push((old, new));
+        }
+        let errs = run_plan(&dir, &pairs);
+        let undo_entries = crate::undo::stack_len_for_test();
+        crate::undo::clear_for_test();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(errs.is_empty(), "unexpected errors: {errs:?}");
+        assert_eq!(
+            undo_entries, 1,
+            "un renombrado masivo de 55 archivos debe registrarse como 1 sola entrada atomica de undo (actualmente {undo_entries})"
+        );
+    }
+
+    #[test]
+    fn a4_excluded_row_collision_must_be_detected() {
+        use std::collections::HashSet;
+        use rf_core::rename::{Mode, RenameItem, RenameSpec};
+
+        // FindReplace "fo" -> "f":
+        //   "foo.txt"  -> "fo.txt"
+        //   "fooo.txt" -> "foo.txt"
+        // When both are included, rename::compute sees 0 conflicts.
+        // When row 0 ("foo.txt") is excluded, row 1 ("fooo.txt" -> "foo.txt") collides with kept "foo.txt".
+        let items = vec![
+            RenameItem::new("foo.txt", false, 0),
+            RenameItem::new("fooo.txt", false, 0),
+        ];
+        let names = vec!["foo.txt".to_string(), "fooo.txt".to_string()];
+        let spec = RenameSpec::new(Mode::FindReplace {
+            find: "fo".to_string(),
+            replace: "f".to_string(),
+            case_insensitive: true,
+            regex: false,
+        });
+        let mut excluded = HashSet::new();
+        excluded.insert(0usize);
+        let res = super::compute_with_exclusions(&items, &names, &spec, &excluded);
+        assert!(
+            res[1].is_err(),
+            "al excluir foo.txt, fooo.txt -> foo.txt debe marcarse como conflicto (resultado actual: {:?})",
+            res[1]
+        );
+    }
+
+    #[test]
+    fn a4_bulk_rename_swap_cycle_can_be_undone_atomically() {
+        let _guard = crate::undo::UNDO_TEST_LOCK.lock();
+        crate::undo::clear_for_test();
+        let dir = std::env::temp_dir().join(format!("rf-bulkrename-swap-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.txt"), b"alpha").unwrap();
+        std::fs::write(dir.join("b.txt"), b"beta").unwrap();
+
+        let pairs = vec![("a.txt".to_string(), "b.txt".to_string()), ("b.txt".to_string(), "a.txt".to_string())];
+        assert!(run_plan(&dir, &pairs).is_empty());
+        assert_eq!(crate::undo::stack_len_for_test(), 1);
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"beta");
+        assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"alpha");
+
+        let reversed: Vec<(String, String)> = pairs.into_iter().map(|(a, b)| (b, a)).collect();
+        assert!(super::run_plan_no_undo(&dir, &reversed).is_empty());
+        assert_eq!(std::fs::read(dir.join("a.txt")).unwrap(), b"alpha");
+        assert_eq!(std::fs::read(dir.join("b.txt")).unwrap(), b"beta");
+
+        crate::undo::clear_for_test();
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
