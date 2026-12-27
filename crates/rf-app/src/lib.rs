@@ -47,6 +47,7 @@ mod fast_start;
 mod brand;
 mod ui_font;
 mod settings_transfer;
+#[allow(dead_code)]
 mod donate;
 mod ferry;
 mod addons;
@@ -1814,7 +1815,6 @@ pub fn main() {
             }
             None => {
                 installer::count_start(cx);
-                donate::refresh();
                 start_mark("opening the window");
                 let start = if win_e {
                     workspace::win_e_folder(workspace::WIN_E_ARG, cx.global::<settings::Settings>()).or(start)
