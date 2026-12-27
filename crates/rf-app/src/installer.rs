@@ -1588,7 +1588,7 @@ mod tests {
         }
     }
 
-    use super::{State, progress_state, build_stamp, donate_due, is_beta, is_rate_limit, rate_limit_left, star_due, newer_than_waiting, asks_at_first_start, ticks_dialogs, window_counts_as_a_start, within};
+    use super::{RATE_LIMIT_WAIT, State, progress_state, build_stamp, donate_due, is_beta, is_rate_limit, rate_limit_left, star_due, newer_than_waiting, asks_at_first_start, ticks_dialogs, window_counts_as_a_start, within};
 
     #[test]
     fn the_first_question_ticks_the_open_save_dialogs_unless_the_user_turned_them_off() {
