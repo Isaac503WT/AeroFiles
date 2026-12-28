@@ -29,6 +29,31 @@ pub(crate) fn is_near_bottom(offset_y: f32, max_offset_y: f32) -> bool {
     max_offset_y <= 0.0 || offset_y.abs() >= (max_offset_y - BOTTOM_STICK_PX).max(0.0)
 }
 
+fn clear_local_view(buffer: &Arc<Mutex<AnsiBuffer>>, cached_lines: &mut Rc<Vec<String>>) {
+    if let Ok(mut b) = buffer.lock() {
+        b.clear();
+        *cached_lines = Rc::new(b.snapshot());
+    } else {
+        *cached_lines = Rc::new(vec![String::new()]);
+    }
+}
+
+fn clear_shortcut_impl(
+    buffer: &Arc<Mutex<AnsiBuffer>>,
+    cached_lines: &mut Rc<Vec<String>>,
+    _send: impl FnMut(&[u8]),
+) {
+    clear_local_view(buffer, cached_lines);
+}
+
+fn clear_button_impl(
+    buffer: &Arc<Mutex<AnsiBuffer>>,
+    cached_lines: &mut Rc<Vec<String>>,
+    _send: impl FnMut(&[u8]),
+) {
+    clear_local_view(buffer, cached_lines);
+}
+
 pub enum TerminalEvent {
     Close,
 }
@@ -521,7 +546,7 @@ impl TerminalPane {
         self.error = None;
     }
 
-    pub fn send_bytes(&mut self, bytes: &[u8]) {
+    pub fn send_bytes(&self, bytes: &[u8]) {
         if let Some(pty) = &self.pty
             && let Ok(mut w) = pty.writer.lock()
         {
@@ -548,6 +573,30 @@ impl TerminalPane {
         window.focus(&self.focus, cx);
     }
 
+    fn clear_from_shortcut(&mut self) {
+        let pty = self.pty.as_ref().map(|p| p.writer.clone());
+        clear_shortcut_impl(&self.buffer, &mut self.cached_lines, |bytes| {
+            if let Some(writer) = &pty
+                && let Ok(mut w) = writer.lock()
+            {
+                let _ = w.write_all(bytes);
+                let _ = w.flush();
+            }
+        });
+    }
+
+    fn clear_from_button(&mut self) {
+        let pty = self.pty.as_ref().map(|p| p.writer.clone());
+        clear_button_impl(&self.buffer, &mut self.cached_lines, |bytes| {
+            if let Some(writer) = &pty
+                && let Ok(mut w) = writer.lock()
+            {
+                let _ = w.write_all(bytes);
+                let _ = w.flush();
+            }
+        });
+    }
+
     fn handle_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
         match classify_keystroke(&ev.keystroke) {
             TerminalKeyAction::SendBytes(bytes) => {
@@ -559,10 +608,7 @@ impl TerminalPane {
                 cx.stop_propagation();
             }
             TerminalKeyAction::Clear => {
-                if let Ok(mut b) = self.buffer.lock() {
-                    b.clear();
-                }
-                self.send_bytes(b"\x0c");
+                self.clear_from_shortcut();
                 cx.notify();
                 cx.stop_propagation();
             }
@@ -625,11 +671,7 @@ impl Render for TerminalPane {
                             .text_color(p.text_secondary)
                             .hover(|s| s.bg(p.hover).text_color(p.text))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Ok(mut b) = this.buffer.lock() {
-                                    b.clear();
-                                }
-                                this.cached_lines = Rc::new(vec![String::new()]);
-                                this.send_bytes(b"Clear-Host\r\n");
+                                this.clear_from_button();
                                 cx.notify();
                             }))
                             .child("Limpiar"),
@@ -905,5 +947,108 @@ mod tests {
             classify_keystroke(&Keystroke { modifiers: pure_alt, key: "f".into(), key_char: Some("f".into()) }),
             TerminalKeyAction::Ignore
         );
+    }
+
+    #[test]
+    fn clear_button_and_ctrl_l_reset_cached_lines_without_injecting_stdin() {
+        use std::rc::Rc;
+        use std::sync::{Arc, Mutex};
+        use super::{AnsiBuffer, clear_button_impl, clear_shortcut_impl};
+
+        // 1. Button "Limpiar" must clear buffer + cached_lines and inject ZERO bytes into stdin.
+        let buffer = Arc::new(Mutex::new(AnsiBuffer::default()));
+        buffer.lock().unwrap().push_bytes(b"salida vieja\r\ncomando_parcial");
+        let mut cached = Rc::new(buffer.lock().unwrap().snapshot());
+        let mut sent_btn = Vec::<u8>::new();
+        clear_button_impl(&buffer, &mut cached, |bytes| sent_btn.extend_from_slice(bytes));
+        assert!(
+            sent_btn.is_empty(),
+            "Limpiar must not inject Clear-Host or newlines into stdin, got: {:?}",
+            String::from_utf8_lossy(&sent_btn)
+        );
+        assert_eq!(*cached, vec![String::new()]);
+        assert_eq!(buffer.lock().unwrap().snapshot(), vec![String::new()]);
+
+        // 2. Ctrl+L must ALSO reset cached_lines immediately and inject ZERO bytes into stdin.
+        buffer.lock().unwrap().push_bytes(b"otra linea\r\nprompt> ");
+        let mut cached_ctrl_l = Rc::new(buffer.lock().unwrap().snapshot());
+        let mut sent_key = Vec::<u8>::new();
+        clear_shortcut_impl(&buffer, &mut cached_ctrl_l, |bytes| sent_key.extend_from_slice(bytes));
+        assert!(
+            sent_key.is_empty(),
+            "Ctrl+L must not inject bytes into stdin, got: {sent_key:?}"
+        );
+        assert_eq!(
+            *cached_ctrl_l,
+            vec![String::new()],
+            "Ctrl+L must reset cached_lines so stale output disappears immediately"
+        );
+
+        // 3. Real ConPTY session: a partial unsubmitted command must NOT be executed by Limpiar / Ctrl+L.
+        use std::io::{Read, Write};
+        use std::time::Duration;
+        use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+
+        let tmp = std::env::temp_dir().join(format!("aerofiles-bug03-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+        let canary = tmp.join("partial_must_not_run.txt");
+        let _ = std::fs::remove_file(&canary);
+
+        let pair = NativePtySystem::default()
+            .openpty(PtySize { rows: 14, cols: 110, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new("powershell.exe");
+        cmd.args(["-NoLogo", "-NoProfile"]);
+        cmd.cwd(&tmp);
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn powershell");
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().expect("clone reader");
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("take writer")));
+        let live_buf = Arc::new(Mutex::new(AnsiBuffer::default()));
+        let b2 = live_buf.clone();
+        let w2 = writer.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                let replies = {
+                    let mut b = b2.lock().unwrap();
+                    b.push_bytes(&chunk[..n]);
+                    b.take_replies()
+                };
+                if !replies.is_empty()
+                    && let Ok(mut w) = w2.lock()
+                {
+                    for r in replies {
+                        let _ = w.write_all(&r);
+                    }
+                    let _ = w.flush();
+                }
+            }
+        });
+
+        std::thread::sleep(Duration::from_millis(350));
+        {
+            let mut w = writer.lock().unwrap();
+            // Partial command WITHOUT trailing \r or \n:
+            let _ = w.write_all(b"Set-Content -LiteralPath 'partial_must_not_run.txt' -Value '1' ");
+            let _ = w.flush();
+        }
+        std::thread::sleep(Duration::from_millis(150));
+        let mut live_cached = Rc::new(live_buf.lock().unwrap().snapshot());
+        clear_button_impl(&live_buf, &mut live_cached, |bytes| {
+            let mut w = writer.lock().unwrap();
+            let _ = w.write_all(bytes);
+            let _ = w.flush();
+        });
+        std::thread::sleep(Duration::from_millis(250));
+
+        let _ = child.kill();
+        let _ = child.wait();
+        let created = canary.exists();
+        let _ = std::fs::remove_dir_all(&tmp);
+        assert!(!created, "Limpiar executed a partial unsubmitted command in PowerShell");
     }
 }
