@@ -532,6 +532,85 @@ fn window_hwnd(window: &Window) -> Option<isize> {
     }
 }
 
+/// True while `window` owns an open prompt dialog (either drawn inside `window` or as a popup window of its own).
+pub fn is_open_in(window: &Window, cx: &App) -> bool {
+    let Some((owner, _, _, popup)) = cx.try_global::<Host>().and_then(|h| h.0.as_ref()) else {
+        return false;
+    };
+    let here = window.window_handle();
+    *owner == here || *popup == Some(here)
+}
+
+/// True when `window` is the dimmed owner behind a separate popup dialog window.
+pub fn is_veiled_owner(window: &Window, cx: &App) -> bool {
+    let Some((owner, _, _, Some(_))) = cx.try_global::<Host>().and_then(|h| h.0.as_ref()) else {
+        return false;
+    };
+    *owner == window.window_handle()
+}
+
+/// Brings a veiled owner's popup dialog window back to the front.
+pub fn activate_popup_if_veiled(window: &Window, cx: &mut App) {
+    let popup = cx.try_global::<Host>().and_then(|h| h.0.as_ref()).and_then(|(owner, _, _, popup)| {
+        (*owner == window.window_handle()).then_some(*popup).flatten()
+    });
+    if let Some(popup) = popup {
+        let _ = popup.update(cx, |_, w, _| w.activate_window());
+    }
+}
+
+/// Decides whether a keystroke may proceed while any modal dialog is open.
+///
+/// - Behind a veiled owner (popup dialog window), NO keystroke is allowed on the owner window.
+/// - Outside a modal text input, ONLY dialog navigation/confirm/cancel keys are allowed.
+/// - Inside a modal text input, typing (including AltGr) and standard text-editing chords are
+///   allowed, while file/navigation/window shortcuts remain blocked.
+pub fn allow_keystroke_while_modal_open(ks: &Keystroke, in_modal_input: bool, veiled_owner: bool) -> bool {
+    if veiled_owner {
+        return false;
+    }
+    let key = ks.key.as_str();
+    let ctrl = ks.modifiers.control;
+    let alt = ks.modifiers.alt;
+    let platform = ks.modifiers.platform;
+    let shift = ks.modifiers.shift;
+
+    if !in_modal_input {
+        if ctrl || alt || platform {
+            return false;
+        }
+        return match key {
+            "tab" => true,
+            "escape" | "enter" | "space" | "up" | "down" | "left" | "right" => !shift,
+            _ => false,
+        };
+    }
+
+    if platform {
+        return false;
+    }
+    // AltGr composed characters (`Ctrl+Alt` + printable char) inside a modal text box.
+    if ctrl && alt {
+        return ks.key_char.as_ref().is_some_and(|c| !c.is_empty() && !c.chars().next().is_some_and(char::is_control));
+    }
+    if alt {
+        return false;
+    }
+    if ctrl {
+        return match key {
+            "a" | "c" | "v" | "x" | "y" | "z" | "left" | "right" | "home" | "end" | "backspace" | "delete" | "insert" => true,
+            _ => false,
+        };
+    }
+    if shift && matches!(key, "f2" | "f4" | "f5" | "delete") {
+        return false;
+    }
+    match key {
+        "f1" | "f2" | "f3" | "f4" | "f5" | "f6" | "f11" | "f12" | "menu" => false,
+        _ => true,
+    }
+}
+
 /// What `window` paints over itself for the dialog on show: the dialog, or, when the dialog is a window of its own, a dim veil
 /// that takes the clicks (a click on it brings the dialog forward).
 pub fn current(window: &Window, cx: &App) -> Option<AnyElement> {
@@ -1091,5 +1170,70 @@ mod dialog_material_tests {
         assert_eq!(dialog_material(Glass, true, true), (true, Transparent, false));
         assert_eq!(dialog_material(Mica, false, true), (false, Opaque, true), "no materials on this Windows: plain");
         assert_eq!(dialog_material(Glass, true, false), (false, Opaque, true), "no glass here: plain");
+    }
+
+    #[test]
+    fn bug13_modal_key_guard_blocks_all_file_and_nav_shortcuts() {
+        use super::allow_keystroke_while_modal_open;
+        use gpui_kit::{Keystroke, OperatingSystem};
+
+        let ks = |s: &str| Keystroke::parse_with_os(s, OperatingSystem::Windows).unwrap();
+
+        // 1. Plain modal dialog (no text input): ONLY dialog navigation/confirm/cancel keys allowed.
+        for ok in ["escape", "enter", "space", "tab", "shift-tab", "up", "down", "left", "right"] {
+            assert!(
+                allow_keystroke_while_modal_open(&ks(ok), false, false),
+                "dialog key `{ok}` should be allowed without input"
+            );
+        }
+        for blocked in [
+            "ctrl-c", "ctrl-x", "ctrl-v", "ctrl-z", "ctrl-y", "ctrl-l", "ctrl-f", "ctrl-e",
+            "ctrl-w", "ctrl-t", "ctrl-d", "ctrl-alt-d", "ctrl-shift-n", "ctrl-shift-p", "ctrl-a",
+            "delete", "shift-delete", "f2", "f4", "f5", "backspace", "alt-left", "alt-up",
+            "alt-enter", "alt-d", "a", "z",
+        ] {
+            assert!(
+                !allow_keystroke_while_modal_open(&ks(blocked), false, false),
+                "shortcut `{blocked}` MUST be blocked while modal dialog is open"
+            );
+        }
+
+        // 2. Modal dialog WITH focused text input: text editing allowed, file/nav shortcuts still blocked.
+        for ok in [
+            "a", "escape", "enter", "space", "tab", "shift-tab", "backspace", "delete",
+            "left", "right", "up", "down", "home", "end",
+            "ctrl-a", "ctrl-c", "ctrl-v", "ctrl-x", "ctrl-z", "ctrl-y", "ctrl-shift-z",
+            "ctrl-left", "ctrl-right", "ctrl-backspace", "ctrl-delete", "ctrl-insert", "shift-insert",
+        ] {
+            assert!(
+                allow_keystroke_while_modal_open(&ks(ok), true, false),
+                "text-editing key `{ok}` should be allowed inside modal input"
+            );
+        }
+        let altgr_char = Keystroke {
+            modifiers: gpui_kit::Modifiers { control: true, alt: true, ..Default::default() },
+            key: "q".into(),
+            key_char: Some("@".into()),
+        };
+        assert!(allow_keystroke_while_modal_open(&altgr_char, true, false), "AltGr char allowed in modal input");
+        assert!(!allow_keystroke_while_modal_open(&altgr_char, false, false), "AltGr char blocked outside modal input");
+
+        for blocked in [
+            "ctrl-l", "ctrl-f", "ctrl-w", "ctrl-t", "ctrl-d", "ctrl-alt-d", "ctrl-shift-n",
+            "ctrl-shift-p", "f2", "f4", "f5", "shift-delete", "alt-left", "alt-up", "alt-enter",
+        ] {
+            assert!(
+                !allow_keystroke_while_modal_open(&ks(blocked), true, false),
+                "file/nav shortcut `{blocked}` MUST be blocked even when modal input is focused"
+            );
+        }
+
+        // 3. Veiled owner behind a separate popup dialog window: EVERYTHING blocked.
+        for blocked in ["escape", "enter", "ctrl-v", "ctrl-l", "ctrl-z", "delete", "f2", "a"] {
+            assert!(
+                !allow_keystroke_while_modal_open(&ks(blocked), false, true),
+                "veiled owner must block `{blocked}`"
+            );
+        }
     }
 }

@@ -434,8 +434,13 @@ pub fn validate_transfer_target(items: &[PathBuf], dest: &Path) -> Result<(), St
     Ok(())
 }
 
+/// Right offset for the floating Aero Drop pill so it clears any docked right preview pane or shelf.
+pub fn pill_right_inset(right_preview_width: f32, shelf_width: f32) -> f32 {
+    right_preview_width.max(0.0) + shelf_width.max(0.0) + 16.0
+}
+
 /// Floating bottom-right Aero Drop 2.0 pill + expandable item drawer.
-pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyElement> {
+pub fn overlay(p: &Palette, dest: Option<PathBuf>, right_inset: f32, _cx: &mut App) -> Option<AnyElement> {
     let (open, items) = snapshot();
     if items.is_empty() {
         return None;
@@ -541,7 +546,7 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
         div()
             .absolute()
             .bottom(px(36.0))
-            .right(px(16.0))
+            .right(px(right_inset))
             .child(
                 v_flex()
                     .items_end()
@@ -938,5 +943,13 @@ mod tests {
         assert_eq!(created.file_name().and_then(|n| n.to_str()), Some("AeroDrop-2.zip"));
         assert_eq!(std::fs::read(&existing).unwrap(), b"ORIGINAL");
         assert!(created.is_file());
+    }
+
+    #[test]
+    fn bug13_drop_tray_right_inset_clears_preview_pane() {
+        assert_eq!(super::pill_right_inset(0.0, 0.0), 16.0);
+        assert_eq!(super::pill_right_inset(320.0, 0.0), 336.0);
+        assert_eq!(super::pill_right_inset(320.0, 180.0), 516.0);
+        assert_eq!(super::pill_right_inset(0.0, 180.0), 196.0);
     }
 }

@@ -2412,16 +2412,61 @@ impl Workspace {
         let filter_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Dosya adı")));
 
         let mut subs = Vec::new();
+        let ws = cx.entity().downgrade();
+        let window_id = window.window_handle().window_id();
+        // Modal dialog guard (BUG-13): while ANY modal dialog is open in this window, block all
+        // file/navigation/window shortcuts before GPUI dispatches keybindings or other interceptors.
+        subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
+            if window.window_handle().window_id() != window_id {
+                return;
+            }
+            let Some(ws) = ws.upgrade() else { return };
+            ws.update(cx, |this, cx| {
+                if !this.has_modal_dialog_open(window, cx) {
+                    return;
+                }
+                let veiled = crate::prompt::is_veiled_owner(window, cx);
+                if crate::welcome::is_open()
+                    && !veiled
+                    && ev.keystroke.key == "escape"
+                    && !ev.keystroke.modifiers.modified()
+                {
+                    crate::welcome::close();
+                    cx.stop_propagation();
+                    window.refresh();
+                    return;
+                }
+                let in_active_prompt = !crate::prompt::is_open_in(window, cx)
+                    || ev.context_stack.iter().any(|c| c.contains(crate::actions::DIALOG_CTX));
+                let in_modal_input = !veiled
+                    && in_active_prompt
+                    && ev.context_stack.iter().any(|c| c.contains("Input") || c.contains("Textarea"))
+                    && !ev.context_stack.iter().any(|c| c.contains(crate::actions::FOLDER_CTX))
+                    && !this.editing_address
+                    && !this.address.read(cx).focus_handle(cx).is_focused(window)
+                    && !this.search.read(cx).focus_handle(cx).is_focused(window);
+                if !crate::prompt::allow_keystroke_while_modal_open(&ev.keystroke, in_modal_input, veiled) {
+                    cx.stop_propagation();
+                    if veiled {
+                        crate::prompt::activate_popup_if_veiled(window, cx);
+                    }
+                }
+            });
+        }));
         // Intercept before GPUI dispatches BackspaceBack or the input's delete action.
         // Neither action carries the physical key's repeat information.
         let ws = cx.entity().downgrade();
-        let window_id = window.window_handle().window_id();
         subs.push(cx.intercept_keystrokes(move |ev, window, cx| {
             if window.window_handle().window_id() != window_id || ev.keystroke.key != "backspace" {
                 return;
             }
             if let Some(ws) = ws.upgrade() {
-                ws.update(cx, |this, cx| this.handle_parent_backspace(&ev.keystroke, window, cx));
+                ws.update(cx, |this, cx| {
+                    if this.has_modal_dialog_open(window, cx) {
+                        return;
+                    }
+                    this.handle_parent_backspace(&ev.keystroke, window, cx);
+                });
             }
         }));
         // Settings → "tab_focus_cycle": the tab bar's keys. Its focus handle is tracked by no element (a click on the strip must not
@@ -2433,6 +2478,9 @@ impl Workspace {
             }
             if let Some(ws) = ws.upgrade() {
                 ws.update(cx, |this, cx| {
+                    if this.has_modal_dialog_open(window, cx) {
+                        return;
+                    }
                     if this.tabbar_focus.is_focused(window) {
                         this.tabbar_key(&ev.keystroke, window, cx);
                     } else if this.sidebar_focus.is_focused(window) {
@@ -2449,7 +2497,12 @@ impl Workspace {
                 return;
             }
             if let Some(ws) = ws.upgrade() {
-                ws.update(cx, |this, cx| this.handle_tc_key(&ev.keystroke, window, cx));
+                ws.update(cx, |this, cx| {
+                    if this.has_modal_dialog_open(window, cx) {
+                        return;
+                    }
+                    this.handle_tc_key(&ev.keystroke, window, cx);
+                });
             }
         }));
         subs.push(cx.subscribe_in(&address, window, |this, input, ev: &InputEvent, window, cx| match ev {
@@ -3154,6 +3207,16 @@ impl Workspace {
     pub(crate) fn focus_active(&self, window: &mut Window, cx: &mut Context<Self>) {
         let fh = self.active_tab().read(cx).focus.clone();
         window.focus(&fh, cx);
+    }
+
+    pub(crate) fn has_modal_dialog_open(&self, window: &Window, cx: &App) -> bool {
+        crate::prompt::is_open_in(window, cx)
+            || crate::conflict_dialog::current(window, cx).is_some()
+            || crate::welcome::is_open()
+            || self.panels.any_modal_open()
+            || crate::organizer::is_open(window, cx)
+            || crate::prop_chooser::is_open(window, cx)
+            || crate::torrent_choice::is_open(window, cx)
     }
 
     /// Settings → "tab_focus_cycle": Tab (`forward`) or Shift+Tab from where the keyboard is to the next part of the round: the tab
@@ -12314,6 +12377,16 @@ impl Render for Workspace {
 
         v_flex()
             .id("workspace")
+            // Also block raw key-down events (e.g. FolderView type-ahead / Space Quick Look) behind a modal veil or welcome overlay.
+            .capture_key_down(cx.listener(|this, _ev: &KeyDownEvent, window, cx| {
+                if this.has_modal_dialog_open(window, cx)
+                    && (crate::prompt::is_veiled_owner(window, cx)
+                        || crate::welcome::is_open()
+                        || this.active_tab().read(cx).focus.is_focused(window))
+                {
+                    cx.stop_propagation();
+                }
+            }))
             // Release at the workspace level so navigation, redraws and focus changes
             // between the filter and list do not lose the press state.
             .capture_key_up(cx.listener(|this, ev: &KeyUpEvent, _, _| this.parent_backspace.release(&ev.keystroke)))
@@ -12968,13 +13041,18 @@ impl Render for Workspace {
                 cx,
             ))
             .children(crate::status_center::update_toast(&p, self.picker.is_some(), cx.global::<crate::settings::Settings>().dismissed_update.as_deref()))
+            .children(crate::drop_tray::overlay(
+                &p,
+                self.active_view().read(cx).location().path().map(Path::to_path_buf),
+                crate::drop_tray::pill_right_inset(right_preview_width, shelf_w.unwrap_or(0.)),
+                cx,
+            ))
             .children(quick_look_layer)
             .children(self.palette.clone())
             .children(self.quick_jump.clone())
             .children(crate::fluent_menu::current(window, cx))
             .children(crate::prompt::current(window, cx))
             .children(crate::welcome::overlay(&p, window, cx))
-            .children(crate::drop_tray::overlay(&p, self.active_view().read(cx).location().path().map(Path::to_path_buf), cx))
             .children(crate::prop_chooser::overlay(window, cx))
             .children(crate::torrent_choice::overlay(window, cx))
             .children(crate::conflict_dialog::current(window, cx))
