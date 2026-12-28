@@ -37,23 +37,37 @@ pub(crate) fn parse(path: &Path) -> anyhow::Result<Pidl> {
     Ok(Pidl(pidl))
 }
 
-/// Shell data object for items that share one parent folder.
+/// Shell data object for one or more items, including selections spanning multiple folders or drives.
 ///
-/// The folder is bound once and each item is parsed by its name inside it. Parsing each full path from the desktop down
-/// (`SHParseDisplayName`) took 1.5 ms an item: 30 s for 20,000 files (issue 674: 38,000 pictures froze the window for seconds and
-/// the drag never began, the button was let go before it was ready). Where an item can't be parsed by its name (a shell namespace
-/// that only knows full paths), its full path is parsed as before.
+/// When every item shares one parent folder, the folder is bound once and each item is parsed by its
+/// name inside it. Parsing each full path from the desktop down (`SHParseDisplayName`) took 1.5 ms an
+/// item: 30 s for 20,000 files (issue 674: 38,000 pictures froze the window for seconds and the drag
+/// never began, the button was let go before it was ready). Where an item can't be parsed by its name
+/// (a shell namespace that only knows full paths), its full path is parsed as before.
+///
+/// When items span multiple parent folders or drives (e.g. Search results, Libraries, or Tags),
+/// every item is parsed as a full absolute PIDL relative to the Desktop root so none are silently dropped.
 pub fn data_object(items: &[PathBuf]) -> anyhow::Result<IDataObject> {
     use windows::Win32::UI::Shell::{IShellFolder, SHGetDesktopFolder};
     anyhow::ensure!(!items.is_empty(), "no items");
-    let parent = items[0].parent().ok_or_else(|| anyhow::anyhow!("no parent"))?;
+    let first_parent = items[0].parent();
+    let same_parent = first_parent.is_some() && items.iter().all(|p| p.parent() == first_parent);
+    if !same_parent {
+        let mut full: Vec<Pidl> = Vec::with_capacity(items.len());
+        for p in items {
+            full.push(parse(p)?);
+        }
+        let pidls: Vec<*const ITEMIDLIST> = full.iter().map(|p| p.0 as *const _).collect();
+        // Empty (zero-cb) ITEMIDLIST represents the Desktop namespace root; every absolute PIDL is valid relative to it.
+        let desktop_root = ITEMIDLIST::default();
+        return Ok(unsafe { SHCreateDataObject(Some(&desktop_root), Some(&pidls), None)? });
+    }
+    let parent = first_parent.ok_or_else(|| anyhow::anyhow!("no parent"))?;
     let folder = parse(parent)?;
-    // Same-folder items only (child pidls are relative to `folder`).
-    let items: Vec<&PathBuf> = items.iter().filter(|p| p.parent() == Some(parent)).collect();
     let shell_folder: Option<IShellFolder> = unsafe { SHGetDesktopFolder().and_then(|d| d.BindToObject(folder.0, None)).ok() };
     // (each kept whole: relative ones are the child itself, full ones give their last part)
     let mut kept: Vec<(Pidl, bool)> = Vec::with_capacity(items.len());
-    for p in &items {
+    for p in items {
         let by_name = shell_folder.as_ref().zip(p.file_name()).and_then(|(sf, name)| {
             let w: Vec<u16> = name.to_string_lossy().encode_utf16().chain(Some(0)).collect();
             let mut child: *mut ITEMIDLIST = std::ptr::null_mut();
@@ -506,9 +520,11 @@ fn transfer_with(sources: &[PathBuf], dest_dir: &Path, ctrl: bool, shift: bool, 
         _ => {}
     }
     let vol = |p: &Path| p.components().next().map(|c| c.as_os_str().to_string_lossy().to_lowercase());
-    match sources.first() {
-        Some(s) if vol(s) == vol(dest_dir) => Transfer::Move,
-        _ => Transfer::Copy,
+    let dest_vol = vol(dest_dir);
+    if !sources.is_empty() && sources.iter().all(|s| vol(s) == dest_vol) {
+        Transfer::Move
+    } else {
+        Transfer::Copy
     }
 }
 
@@ -672,5 +688,191 @@ mod tests {
         assert_eq!(PathBuf::from(String::from_utf16_lossy(&buf[..len])), want[0]);
         unsafe { ReleaseStgMedium(&mut medium) };
         assert!(copy_only_at(&want, Instant::now()), "extracted paths are marked copy-only");
+    }
+
+    fn read_hdrop_paths(obj: &IDataObject) -> Vec<PathBuf> {
+        use windows::Win32::System::Com::{DVASPECT_CONTENT, FORMATETC, TYMED_HGLOBAL};
+        use windows::Win32::System::Ole::{CF_HDROP, ReleaseStgMedium};
+        use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+
+        let fmt = FORMATETC {
+            cfFormat: CF_HDROP.0,
+            ptd: std::ptr::null_mut(),
+            dwAspect: DVASPECT_CONTENT.0,
+            lindex: -1,
+            tymed: TYMED_HGLOBAL.0 as u32,
+        };
+        let mut medium = unsafe { obj.GetData(&fmt) }.expect("IDataObject::GetData(CF_HDROP)");
+        let hdrop = HDROP(unsafe { medium.u.hGlobal }.0);
+        let count = unsafe { DragQueryFileW(hdrop, u32::MAX, None) };
+        let mut out = Vec::with_capacity(count as usize);
+        for i in 0..count {
+            let len = unsafe { DragQueryFileW(hdrop, i, None) } as usize;
+            let mut buf = vec![0u16; len + 1];
+            unsafe { DragQueryFileW(hdrop, i, Some(&mut buf)) };
+            out.push(PathBuf::from(String::from_utf16_lossy(&buf[..len])));
+        }
+        unsafe { ReleaseStgMedium(&mut medium) };
+        out
+    }
+
+    fn norm_paths(paths: &[PathBuf]) -> Vec<String> {
+        let mut v: Vec<String> = paths
+            .iter()
+            .map(|p| p.to_string_lossy().replace('/', "\\").to_lowercase())
+            .collect();
+        v.sort();
+        v
+    }
+
+    struct TempDirGuard(PathBuf);
+    impl TempDirGuard {
+        fn new(tag: &str) -> Self {
+            static SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let p = std::env::temp_dir().join(format!("aerofiles-dnd-{tag}-{}-{n}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&p);
+            std::fs::create_dir_all(&p).unwrap();
+            Self(p)
+        }
+    }
+    impl Drop for TempDirGuard {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    struct SubstDrive {
+        letter: char,
+    }
+    impl SubstDrive {
+        fn mount(target: &Path) -> Option<Self> {
+            for letter in ['V', 'W', 'X', 'Y', 'Z', 'U', 'T'] {
+                let root = format!("{letter}:\\");
+                if Path::new(&root).exists() {
+                    continue;
+                }
+                let ok = std::process::Command::new("subst")
+                    .arg(format!("{letter}:"))
+                    .arg(target)
+                    .status()
+                    .map(|s| s.success())
+                    .unwrap_or(false);
+                if ok && Path::new(&root).exists() {
+                    return Some(Self { letter });
+                }
+            }
+            None
+        }
+        fn root(&self) -> PathBuf {
+            PathBuf::from(format!("{}:\\", self.letter))
+        }
+    }
+    impl Drop for SubstDrive {
+        fn drop(&mut self) {
+            let _ = std::process::Command::new("subst")
+                .args([format!("{}:", self.letter), "/D".to_string()])
+                .status();
+        }
+    }
+
+    #[test]
+    fn bug09_data_object_includes_items_from_multiple_folders_and_duplicate_names() {
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+
+        let tmp = TempDirGuard::new("bug09-multi");
+        let dir_a = tmp.0.join("dir_a");
+        let dir_b = tmp.0.join("dir_b");
+        let dir_b_sub = dir_b.join("sub");
+        std::fs::create_dir_all(&dir_a).unwrap();
+        std::fs::create_dir_all(&dir_b_sub).unwrap();
+
+        let p1 = dir_a.join("dup.txt");
+        let p2 = dir_b.join("dup.txt");
+        let p3 = dir_b_sub.join("deep.txt");
+        std::fs::write(&p1, b"A").unwrap();
+        std::fs::write(&p2, b"B").unwrap();
+        std::fs::write(&p3, b"DEEP").unwrap();
+
+        let items = vec![p1, p2, p3];
+        let obj = data_object(&items).expect("multi-folder data_object");
+        let got = read_hdrop_paths(&obj);
+        assert_eq!(
+            norm_paths(&got),
+            norm_paths(&items),
+            "data_object must include every item across all parent folders"
+        );
+    }
+
+    #[test]
+    fn bug09_data_object_and_transfer_across_simulated_drives_copy_and_move() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+
+        let tmp = TempDirGuard::new("bug09-drives");
+        let dir_c = tmp.0.join("dir_c");
+        let fake_drive_backing = tmp.0.join("virtual_drive");
+        let dst_copy = tmp.0.join("dst_copy");
+        let dst_move = tmp.0.join("dst_move");
+        std::fs::create_dir_all(&dir_c).unwrap();
+        std::fs::create_dir_all(fake_drive_backing.join("sub")).unwrap();
+        std::fs::create_dir_all(&dst_copy).unwrap();
+        std::fs::create_dir_all(&dst_move).unwrap();
+
+        let subst = SubstDrive::mount(&fake_drive_backing).expect("mount temporary subst drive");
+        let q_sub = subst.root().join("sub");
+
+        let c_dup = dir_c.join("dup.txt");
+        let c_only = dir_c.join("only_c.txt");
+        let q_dup = q_sub.join("dup.txt");
+        let q_only = subst.root().join("only_q.txt");
+        std::fs::write(&c_dup, b"FROM-C").unwrap();
+        std::fs::write(&c_only, b"ONLY-C").unwrap();
+        std::fs::write(&q_dup, b"FROM-Q").unwrap();
+        std::fs::write(&q_only, b"ONLY-Q").unwrap();
+
+        let items = vec![c_dup.clone(), c_only.clone(), q_dup.clone(), q_only.clone()];
+
+        // 1. data_object across C: and simulated drive must retain all 4 paths.
+        let obj = data_object(&items).expect("cross-drive data_object");
+        let got = read_hdrop_paths(&obj);
+        assert_eq!(
+            norm_paths(&got),
+            norm_paths(&items),
+            "data_object must include every item across drives"
+        );
+
+        // 2. default_transfer with mixed drives (dest on C:) must default to Copy (not Move).
+        assert_eq!(transfer_with(&items, &dst_copy, false, false, 0), Transfer::Copy);
+        assert_eq!(transfer_with(&items, &dst_copy, true, false, 0), Transfer::Copy);
+        assert_eq!(transfer_with(&items, &dst_copy, false, true, 0), Transfer::Move);
+
+        // 3. Copy all 4 items (distinct folders, repeated dup.txt, simulated drive) into dst_copy.
+        let mk_tracker = || Arc::new(crate::fileops::Tracker::new(Box::new(|_, _, _| {}), Arc::new(AtomicBool::new(false))));
+        let ok_copy = crate::fastcopy::transfer(Transfer::Copy, &got, &dst_copy, mk_tracker()).expect("copy transfer");
+        assert!(ok_copy);
+        let mut copy_contents: Vec<Vec<u8>> = std::fs::read_dir(&dst_copy)
+            .unwrap()
+            .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+            .collect();
+        copy_contents.sort();
+        let mut expected = vec![b"FROM-C".to_vec(), b"FROM-Q".to_vec(), b"ONLY-C".to_vec(), b"ONLY-Q".to_vec()];
+        expected.sort();
+        assert_eq!(copy_contents, expected, "all 4 copied files (including renamed dup) must arrive without overwrite");
+        assert!(c_dup.is_file() && c_only.is_file() && q_dup.is_file() && q_only.is_file(), "copy keeps all 4 sources");
+
+        // 4. Move all 4 items into dst_move.
+        let ok_move = crate::fastcopy::transfer(Transfer::Move, &got, &dst_move, mk_tracker()).expect("move transfer");
+        assert!(ok_move);
+        let mut move_contents: Vec<Vec<u8>> = std::fs::read_dir(&dst_move)
+            .unwrap()
+            .map(|e| std::fs::read(e.unwrap().path()).unwrap())
+            .collect();
+        move_contents.sort();
+        assert_eq!(move_contents, expected, "all 4 moved files (including renamed dup) must arrive without overwrite");
+        assert!(!c_dup.exists() && !c_only.exists() && !q_dup.exists() && !q_only.exists(), "move removes all 4 sources");
     }
 }
