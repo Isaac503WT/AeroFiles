@@ -359,6 +359,79 @@ pub struct TerminalPane {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum PastePlan {
+    Empty,
+    Immediate(Vec<u8>),
+    Confirm {
+        line_count: usize,
+        preview: String,
+        payload: Vec<u8>,
+    },
+}
+
+pub(crate) fn plan_paste(text: &str) -> PastePlan {
+    if text.is_empty() {
+        return PastePlan::Empty;
+    }
+    if !text.contains('\n') && !text.contains('\r') {
+        return PastePlan::Immediate(text.as_bytes().to_vec());
+    }
+    let normalized = text.replace("\r\n", "\r").replace('\n', "\r");
+    let trimmed = normalized.trim_end_matches('\r');
+    let lines: Vec<&str> = if trimmed.is_empty() {
+        Vec::new()
+    } else {
+        trimmed.split('\r').collect()
+    };
+    let line_count = lines.len().max(1);
+    let mut shown: Vec<String> = lines
+        .iter()
+        .take(5)
+        .map(|l| {
+            let mut s: String = l.chars().take(80).collect();
+            if l.chars().count() > 80 {
+                s.push('…');
+            }
+            format!("  {s}")
+        })
+        .collect();
+    if shown.is_empty() {
+        shown.push("  (salto de línea)".to_string());
+    } else if lines.len() > 5 {
+        shown.push(format!("  … (+{} líneas más)", lines.len() - 5));
+    }
+    PastePlan::Confirm {
+        line_count,
+        preview: shown.join("\n"),
+        payload: normalized.into_bytes(),
+    }
+}
+
+pub(crate) fn send_writer_bytes_async(writer: Arc<Mutex<Box<dyn Write + Send>>>, payload: Vec<u8>) {
+    if payload.is_empty() {
+        return;
+    }
+    let _ = std::thread::Builder::new()
+        .name("aero-pty-paste".into())
+        .spawn(move || {
+            if let Ok(mut w) = writer.lock() {
+                for chunk in payload.chunks(4096) {
+                    if w.write_all(chunk).is_err() {
+                        break;
+                    }
+                }
+                let _ = w.flush();
+            }
+        });
+}
+
+pub(crate) fn apply_paste_confirmation(confirmed: bool, payload: &[u8], mut send: impl FnMut(&[u8])) {
+    if confirmed && !payload.is_empty() {
+        send(payload);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TerminalKeyAction {
     SendBytes(&'static [u8]),
     SendText(String),
@@ -555,6 +628,46 @@ impl TerminalPane {
         }
     }
 
+    fn send_bytes_async(&self, payload: Vec<u8>) {
+        if let Some(pty) = &self.pty {
+            send_writer_bytes_async(pty.writer.clone(), payload);
+        }
+    }
+
+    fn paste_text(&self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match plan_paste(text) {
+            PastePlan::Empty => {}
+            PastePlan::Immediate(bytes) => self.send_bytes_async(bytes),
+            PastePlan::Confirm { line_count, preview, payload } => {
+                let Some(writer) = self.pty.as_ref().map(|p| p.writer.clone()) else {
+                    return;
+                };
+                let msg = if line_count == 1 {
+                    format!("El texto del portapapeles incluye un salto de línea y se ejecutará al pegarse:\n\n{preview}")
+                } else {
+                    format!("El portapapeles contiene {line_count} líneas que podrían ejecutarse como comandos:\n\n{preview}")
+                };
+                crate::prompt::show(
+                    "¿Pegar en la terminal?",
+                    Some(msg),
+                    None,
+                    vec![
+                        crate::prompt::Button::new("Pegar", crate::prompt::Kind::Primary, move |_, _, _| {
+                            let writer = writer.clone();
+                            apply_paste_confirmation(true, &payload, |bytes| {
+                                send_writer_bytes_async(writer.clone(), bytes.to_vec());
+                            });
+                            Ok(())
+                        }),
+                        crate::prompt::Button::cancel(),
+                    ],
+                    window,
+                    cx,
+                );
+            }
+        }
+    }
+
     pub fn resize_cols_rows(&mut self, cols: u16, rows: u16) {
         if let Some(pty) = &mut self.pty
             && let Some(master) = &pty.master
@@ -597,7 +710,7 @@ impl TerminalPane {
         });
     }
 
-    fn handle_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
+    fn handle_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         match classify_keystroke(&ev.keystroke) {
             TerminalKeyAction::SendBytes(bytes) => {
                 self.send_bytes(bytes);
@@ -614,7 +727,7 @@ impl TerminalPane {
             }
             TerminalKeyAction::Paste => {
                 if let Some(txt) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                    self.send_bytes(txt.as_bytes());
+                    self.paste_text(&txt, window, cx);
                 }
                 cx.stop_propagation();
             }
@@ -1050,5 +1163,44 @@ mod tests {
         let created = canary.exists();
         let _ = std::fs::remove_dir_all(&tmp);
         assert!(!created, "Limpiar executed a partial unsubmitted command in PowerShell");
+    }
+
+    #[test]
+    fn multiline_paste_requires_confirmation_and_cancel_sends_nothing() {
+        use super::{PastePlan, apply_paste_confirmation, plan_paste};
+
+        assert_eq!(plan_paste(""), PastePlan::Empty);
+        assert_eq!(
+            plan_paste("cargo test -p rf-app --lib"),
+            PastePlan::Immediate(b"cargo test -p rf-app --lib".to_vec())
+        );
+
+        // Multi-line text must require confirmation instead of immediately executing lines:
+        let multi = "echo uno\r\necho dos\necho tres";
+        match plan_paste(multi) {
+            PastePlan::Confirm { line_count, preview, payload } => {
+                assert_eq!(line_count, 3);
+                assert!(preview.contains("echo uno") && preview.contains("echo dos"));
+                // Cancelling must send ZERO bytes:
+                let mut cancelled_sent = Vec::new();
+                apply_paste_confirmation(false, &payload, |b| cancelled_sent.extend_from_slice(b));
+                assert!(cancelled_sent.is_empty(), "cancel must not send anything to PTY");
+
+                // Confirming sends the normalized payload:
+                let mut confirmed_sent = Vec::new();
+                apply_paste_confirmation(true, &payload, |b| confirmed_sent.extend_from_slice(b));
+                assert_eq!(confirmed_sent, b"echo uno\recho dos\recho tres");
+            }
+            other => panic!("expected PastePlan::Confirm for multiline paste, got {other:?}"),
+        }
+
+        // Single line WITH a trailing newline would execute immediately, so it must also confirm:
+        match plan_paste("Remove-Item peligro.txt\r\n") {
+            PastePlan::Confirm { line_count, payload, .. } => {
+                assert_eq!(line_count, 1);
+                assert_eq!(payload, b"Remove-Item peligro.txt\r");
+            }
+            other => panic!("expected PastePlan::Confirm for newline-terminated paste, got {other:?}"),
+        }
     }
 }
