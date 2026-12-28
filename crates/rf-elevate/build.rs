@@ -4,12 +4,31 @@ fn main() {
     version_resource("AeroFiles helper for administrator jobs", "rustyfiles-elevated.exe");
 }
 
+#[cfg(windows)]
+fn aerofiles_version() -> String {
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let installer = manifest_dir.join("../rf-app/src/installer.rs");
+    if installer.exists() {
+        println!("cargo:rerun-if-changed={}", installer.display());
+        if let Ok(src) = std::fs::read_to_string(&installer) {
+            const MARKER: &str = "pub const AEROFILES_VERSION: &str = \"";
+            if let Some(pos) = src.find(MARKER) {
+                let rest = &src[pos + MARKER.len()..];
+                if let Some(end) = rest.find('"') {
+                    return rest[..end].to_string();
+                }
+            }
+        }
+    }
+    std::env::var("CARGO_PKG_VERSION").unwrap()
+}
+
 /// The version resource (Properties > Details, and what code signing checks: every signed file names the product and its version).
-/// Written into OUT_DIR with the crate's version, as rf-app does for rustyfiles.exe.
+/// Written into OUT_DIR with AeroFiles' release version, as rf-app does for rustyfiles.exe.
 #[cfg(windows)]
 fn version_resource(description: &str, file: &str) {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let ver = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let ver = aerofiles_version();
     let n: Vec<u32> = ver.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
     let commas = format!("{},{},{},0", n.first().unwrap_or(&0), n.get(1).unwrap_or(&0), n.get(2).unwrap_or(&0));
     // the app's icon too: every exe of ours shows rustyfiles' logo (Task Manager, Properties, a UAC prompt), not Windows' blank one

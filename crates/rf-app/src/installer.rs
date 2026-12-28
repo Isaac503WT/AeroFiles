@@ -13,7 +13,7 @@ use velopack::{UpdateCheck, UpdateInfo, UpdateManager, VelopackApp};
 
 pub const REPO: &str = "https://github.com/Isaac503WT/AeroFiles";
 /// AeroFiles' own release version (matches GitHub release tags like `v0.2.0`).
-pub const AEROFILES_VERSION: &str = "0.7.1";
+pub const AEROFILES_VERSION: &str = "0.7.2";
 /// AppUserModelID of the installed app (Velopack names shortcuts "velopack.<pack id>").
 pub const APP_ID: &str = "AeroFiles.App";
 
@@ -1700,6 +1700,7 @@ mod tests {
         assert_eq!(setup_tag, "v0.8.0");
         assert!(setup_url.ends_with("AeroFiles-Setup-x64.exe"));
         assert!(newer_than_waiting(&tag, AEROFILES_VERSION));
+        assert!(!newer_than_waiting("v0.7.2", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.7.1", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.7.0", AEROFILES_VERSION));
         assert!(!newer_than_waiting("v0.6.0", AEROFILES_VERSION));
@@ -1717,6 +1718,15 @@ mod tests {
 
         let draft = r#"{"tag_name": "v9.9.9", "draft": true}"#;
         assert!(parse_latest_github_release(draft).is_none());
+    }
+
+    #[test]
+    fn bug14_exe_version_resource_matches_aerofiles_version() {
+        assert_eq!(env!("AEROFILES_RC_VERSION"), super::AEROFILES_VERSION);
+        let rc = include_str!("../rustyfiles.rc");
+        assert!(rc.contains(r#"VALUE "FileVersion", "0.1.0""#));
+        assert!(rc.contains(r#"VALUE "ProductVersion", "0.1.0""#));
+        assert!(!rc.contains("1.3.2"));
     }
 
     #[test]
