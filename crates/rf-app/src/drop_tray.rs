@@ -430,7 +430,16 @@ pub fn validate_transfer_target(items: &[PathBuf], dest: &Path) -> Result<(), St
         return Err("Abre una carpeta local válida.".to_string());
     }
     #[cfg(windows)]
-    rf_win::fileops::refuse_into_own_folder(items, dest).map_err(|e| e.to_string())?;
+    rf_win::fileops::refuse_into_own_folder(items, dest).map_err(|e| {
+        if let Some(n) = e.downcast_ref::<rf_win::fileops::IntoOwnFolder>() {
+            format!(
+                "La carpeta de destino es la misma carpeta origen o una subcarpeta suya ({}). No se realizó ningún cambio.",
+                n.folder.display()
+            )
+        } else {
+            e.to_string()
+        }
+    })?;
     Ok(())
 }
 
@@ -951,5 +960,23 @@ mod tests {
         assert_eq!(super::pill_right_inset(320.0, 0.0), 336.0);
         assert_eq!(super::pill_right_inset(320.0, 180.0), 516.0);
         assert_eq!(super::pill_right_inset(0.0, 180.0), 196.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bug06_validate_transfer_target_into_own_folder_message_is_spanish() {
+        let tmp = TempDir::new("bug06-es-msg");
+        let src = tmp.0.join("folder");
+        let sub = src.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        for dest in [&src, &sub] {
+            let err = super::validate_transfer_target(std::slice::from_ref(&src), dest)
+                .expect_err("debe rechazar copiar/mover dentro de sí misma o una subcarpeta");
+            assert!(err.contains("subcarpeta"), "mensaje esperado en español, recibido: {err}");
+            assert!(err.contains("No se realizó ningún cambio"), "mensaje esperado en español, recibido: {err}");
+            assert!(!err.contains("The destination folder"), "no debe quedar en inglés: {err}");
+            assert!(!err.contains("Nothing was changed"), "no debe quedar en inglés: {err}");
+        }
     }
 }
