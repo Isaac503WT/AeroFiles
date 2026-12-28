@@ -12658,21 +12658,59 @@ impl Render for Workspace {
                 crate::rules::prompt_preview_and_run(dir, window, cx);
             }))
             .on_action(cx.listener(|_, _: &BackupProfileToCloud, window, cx| {
-                let remotes = crate::gdrive::list_all_remotes();
-                let Some(first) = remotes.into_iter().next() else {
-                    crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
-                    return;
-                };
-                let name = first.name.clone();
-                std::thread::spawn(move || match crate::profile_sync::backup_to_remote(&name) {
-                    Ok(n) => log::info!("aero profile backup: {n} files -> {name}"),
-                    Err(e) => log::warn!("aero profile backup failed: {e}"),
+                let h = window.window_handle();
+                let list_task = cx.background_executor().spawn(async {
+                    crate::gdrive::list_all_remotes()
                 });
-                crate::prompt::notice("Aero Profile", format!("Respaldando perfil en {}…", first.name), window, cx);
+                cx.spawn(async move |_, cx| {
+                    let remotes = list_task.await;
+                    let Some(first) = remotes.into_iter().next() else {
+                        let _ = h.update(cx, |_, window, cx| {
+                            crate::prompt::notice("Aero Profile", "Conecta una nube en AeroCloud primero.".to_string(), window, cx);
+                        });
+                        return;
+                    };
+                    let name = first.name;
+                    let backup_name = name.clone();
+                    let backup_task = cx.background_executor().spawn(async move {
+                        crate::profile_sync::backup_to_remote(&backup_name)
+                    });
+                    let res = backup_task.await;
+                    let _ = h.update(cx, |_, window, cx| match res {
+                        Ok(n) => {
+                            cx.refresh_windows();
+                            crate::prompt::notice(
+                                "Aero Profile",
+                                format!("Perfil respaldado ({n} archivos) en «{name}»."),
+                                window,
+                                cx,
+                            );
+                        }
+                        Err(e) => crate::prompt::notice(
+                            "Aero Profile",
+                            format!("No se pudo respaldar el perfil en «{name}»: {e}"),
+                            window,
+                            cx,
+                        ),
+                    });
+                })
+                .detach();
             }))
             .on_action(cx.listener(|_, _: &RestoreProfileFromCloud, window, cx| {
-                let names: Vec<String> = crate::gdrive::list_all_remotes().into_iter().map(|r| r.name).collect();
-                crate::profile_sync::prompt_restore_from_remotes(names, window, cx);
+                let h = window.window_handle();
+                let list_task = cx.background_executor().spawn(async {
+                    crate::gdrive::list_all_remotes()
+                        .into_iter()
+                        .map(|r| r.name)
+                        .collect::<Vec<String>>()
+                });
+                cx.spawn(async move |_, cx| {
+                    let names = list_task.await;
+                    let _ = h.update(cx, |_, window, cx| {
+                        crate::profile_sync::prompt_restore_from_remotes(names, window, cx);
+                    });
+                })
+                .detach();
             }))
             .on_action(cx.listener(|this, _: &CompareDualPanes, window, cx| {
                 let tab = &this.tabs[this.active];

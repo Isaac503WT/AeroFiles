@@ -12,8 +12,24 @@ fn path() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("tags.json"))
 }
 
+/// Strictly parse a [`TagStore`] from JSON text (tolerates an optional UTF-8 BOM).
+pub fn parse_strict(txt: &str) -> Result<TagStore, String> {
+    serde_json::from_str::<TagStore>(txt.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+}
+
 pub fn load() -> Tags {
     Tags(path().map(|p| TagStore::load(&p)).unwrap_or_default())
+}
+
+/// Reloads `tags.json` from disk into the in-memory `Tags` global and refreshes windows.
+pub fn reload(cx: &mut App) {
+    let loaded = load().0;
+    if cx.try_global::<Tags>().is_some() {
+        cx.update_global::<Tags, _>(|t, _| t.0 = loaded);
+    } else {
+        cx.set_global(Tags(loaded));
+    }
+    cx.refresh_windows();
 }
 
 /// The tagged paths at or under `roots`: what a move of them has to carry along (asked before the move starts).
