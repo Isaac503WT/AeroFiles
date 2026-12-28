@@ -333,6 +333,59 @@ pub struct TerminalPane {
     error: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum TerminalKeyAction {
+    SendBytes(&'static [u8]),
+    SendText(String),
+    Clear,
+    Paste,
+    Ignore,
+}
+
+pub(crate) fn classify_keystroke(ks: &Keystroke) -> TerminalKeyAction {
+    if ks.modifiers.platform {
+        return TerminalKeyAction::Ignore;
+    }
+    if ks.modifiers.control && !ks.modifiers.alt {
+        return match ks.key.as_str() {
+            "c" => TerminalKeyAction::SendBytes(b"\x03"),
+            "d" => TerminalKeyAction::SendBytes(b"\x04"),
+            "l" => TerminalKeyAction::Clear,
+            "v" => TerminalKeyAction::Paste,
+            _ => TerminalKeyAction::Ignore,
+        };
+    }
+    if ks.modifiers.alt && !ks.modifiers.control {
+        return TerminalKeyAction::Ignore;
+    }
+    if !ks.modifiers.control && !ks.modifiers.alt {
+        let seq: Option<&'static [u8]> = match ks.key.as_str() {
+            "enter" => Some(b"\r"),
+            "backspace" => Some(b"\x08"),
+            "tab" => Some(b"\t"),
+            "escape" => Some(b"\x1b"),
+            "up" => Some(b"\x1b[A"),
+            "down" => Some(b"\x1b[B"),
+            "right" => Some(b"\x1b[C"),
+            "left" => Some(b"\x1b[D"),
+            "home" => Some(b"\x1b[H"),
+            "end" => Some(b"\x1b[F"),
+            "delete" => Some(b"\x1b[3~"),
+            _ => None,
+        };
+        if let Some(bytes) = seq {
+            return TerminalKeyAction::SendBytes(bytes);
+        }
+    }
+    if let Some(ch) = &ks.key_char
+        && !ch.is_empty()
+        && !ch.chars().next().is_some_and(char::is_control)
+    {
+        return TerminalKeyAction::SendText(ch.clone());
+    }
+    TerminalKeyAction::Ignore
+}
+
 impl TerminalPane {
     pub fn new(cwd: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shell_name = detect_shell();
@@ -496,60 +549,30 @@ impl TerminalPane {
     }
 
     fn handle_key(&mut self, ev: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        let ks = &ev.keystroke;
-        if ks.modifiers.control {
-            match ks.key.as_str() {
-                "c" => {
-                    self.send_bytes(b"\x03");
-                    cx.stop_propagation();
-                    return;
-                }
-                "d" => {
-                    self.send_bytes(b"\x04");
-                    cx.stop_propagation();
-                    return;
-                }
-                "l" => {
-                    if let Ok(mut b) = self.buffer.lock() {
-                        b.clear();
-                    }
-                    self.send_bytes(b"\x0c");
-                    cx.notify();
-                    cx.stop_propagation();
-                    return;
-                }
-                "v" => {
-                    if let Some(txt) = cx.read_from_clipboard().and_then(|c| c.text()) {
-                        self.send_bytes(txt.as_bytes());
-                    }
-                    cx.stop_propagation();
-                    return;
-                }
-                _ => return,
+        match classify_keystroke(&ev.keystroke) {
+            TerminalKeyAction::SendBytes(bytes) => {
+                self.send_bytes(bytes);
+                cx.stop_propagation();
             }
-        }
-        let seq: Option<&[u8]> = match ks.key.as_str() {
-            "enter" => Some(b"\r"),
-            "backspace" => Some(b"\x08"),
-            "tab" => Some(b"\t"),
-            "escape" => Some(b"\x1b"),
-            "up" => Some(b"\x1b[A"),
-            "down" => Some(b"\x1b[B"),
-            "right" => Some(b"\x1b[C"),
-            "left" => Some(b"\x1b[D"),
-            "home" => Some(b"\x1b[H"),
-            "end" => Some(b"\x1b[F"),
-            "delete" => Some(b"\x1b[3~"),
-            _ => None,
-        };
-        if let Some(bytes) = seq {
-            self.send_bytes(bytes);
-            cx.stop_propagation();
-            return;
-        }
-        if let Some(ch) = &ks.key_char {
-            self.send_bytes(ch.as_bytes());
-            cx.stop_propagation();
+            TerminalKeyAction::SendText(ch) => {
+                self.send_bytes(ch.as_bytes());
+                cx.stop_propagation();
+            }
+            TerminalKeyAction::Clear => {
+                if let Ok(mut b) = self.buffer.lock() {
+                    b.clear();
+                }
+                self.send_bytes(b"\x0c");
+                cx.notify();
+                cx.stop_propagation();
+            }
+            TerminalKeyAction::Paste => {
+                if let Some(txt) = cx.read_from_clipboard().and_then(|c| c.text()) {
+                    self.send_bytes(txt.as_bytes());
+                }
+                cx.stop_propagation();
+            }
+            TerminalKeyAction::Ignore => {}
         }
     }
 }
@@ -805,6 +828,82 @@ mod tests {
         assert!(
             matched,
             "ConPTY shell did not produce expected CWD marker `{expected_cwd}`; buffer lines: {final_snap:?}"
+        );
+    }
+
+    #[test]
+    fn altgr_sends_composed_characters_without_triggering_ctrl_chords() {
+        use gpui_kit::{Keystroke, Modifiers};
+        use super::{TerminalKeyAction, classify_keystroke};
+
+        let altgr = Modifiers { control: true, alt: true, ..Modifiers::default() };
+        // Spanish (Spain & LatAm) AltGr characters:
+        for (key, ch) in [
+            ("º", "\\"),
+            ("1", "|"),
+            ("2", "@"),
+            ("q", "@"),
+            ("3", "#"),
+            ("4", "~"),
+            ("´", "{"),
+            ("ç", "}"),
+            ("`", "["),
+            ("+", "]"),
+        ] {
+            let ks = Keystroke {
+                modifiers: altgr,
+                key: key.to_string(),
+                key_char: Some(ch.to_string()),
+            };
+            assert_eq!(
+                classify_keystroke(&ks),
+                TerminalKeyAction::SendText(ch.to_string()),
+                "AltGr+{key} should send `{ch}`"
+            );
+        }
+
+        // AltGr+V / C / D / L on international layouts must NOT trigger Paste / SIGINT / EOF / Clear:
+        for (key, ch) in [("v", "@"), ("c", "ć"), ("d", "đ"), ("l", "ł")] {
+            let ks = Keystroke {
+                modifiers: altgr,
+                key: key.to_string(),
+                key_char: Some(ch.to_string()),
+            };
+            assert_eq!(
+                classify_keystroke(&ks),
+                TerminalKeyAction::SendText(ch.to_string()),
+                "AltGr+{key} must emit `{ch}`, not a Ctrl chord"
+            );
+        }
+
+        // Real Ctrl chords (without Alt) must keep working:
+        let ctrl = Modifiers { control: true, ..Modifiers::default() };
+        assert_eq!(
+            classify_keystroke(&Keystroke { modifiers: ctrl, key: "c".into(), key_char: None }),
+            TerminalKeyAction::SendBytes(b"\x03")
+        );
+        assert_eq!(
+            classify_keystroke(&Keystroke { modifiers: ctrl, key: "d".into(), key_char: None }),
+            TerminalKeyAction::SendBytes(b"\x04")
+        );
+        assert_eq!(
+            classify_keystroke(&Keystroke { modifiers: ctrl, key: "l".into(), key_char: None }),
+            TerminalKeyAction::Clear
+        );
+        assert_eq!(
+            classify_keystroke(&Keystroke { modifiers: ctrl, key: "v".into(), key_char: None }),
+            TerminalKeyAction::Paste
+        );
+
+        // Non-character Ctrl+Alt shortcuts (e.g. Ctrl+Alt+T) and pure Alt shortcuts must bubble:
+        assert_eq!(
+            classify_keystroke(&Keystroke { modifiers: altgr, key: "t".into(), key_char: None }),
+            TerminalKeyAction::Ignore
+        );
+        let pure_alt = Modifiers { alt: true, ..Modifiers::default() };
+        assert_eq!(
+            classify_keystroke(&Keystroke { modifiers: pure_alt, key: "f".into(), key_char: Some("f".into()) }),
+            TerminalKeyAction::Ignore
         );
     }
 }
