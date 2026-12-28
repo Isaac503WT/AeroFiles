@@ -1,7 +1,8 @@
 //! Integrated ConPTY terminal drawer (MVP) backed by `portable-pty`.
 //! Supports PowerShell 7 (`pwsh`) with fallback to Windows PowerShell 5.1 (`powershell.exe`),
-//! UTF-8 output decoding across chunk boundaries, basic ANSI SGR 16/256 stripping/color tracking,
-//! directory synchronization with the active AeroFiles tab, and clean child process termination on Drop.
+//! ConPTY DSR handshake (`CSI 6 n`), UTF-8 output decoding across chunk boundaries, basic ANSI
+//! cursor/SGR handling, initial working directory from the active AeroFiles folder, and clean
+//! child process termination on Drop (without injecting commands into an open shell).
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
@@ -46,10 +47,23 @@ pub fn detect_shell() -> &'static str {
     "powershell.exe"
 }
 
-/// Escapes a path for PowerShell single-quoted `-LiteralPath '...'`.
-pub fn ps_cd_command(dir: &Path) -> String {
-    let escaped = dir.to_string_lossy().replace('\'', "''");
-    format!("Set-Location -LiteralPath '{escaped}'\r\n")
+/// Resolves a valid local working directory for starting a new terminal from the active tab/pane path.
+/// If the active view is inside an archive, uses the archive's parent folder; for Home/remote views,
+/// falls back to the user's home directory.
+pub fn resolve_initial_cwd(location_path: Option<&Path>) -> PathBuf {
+    if let Some(p) = location_path {
+        if let Some((archive_file, _)) = crate::archive_view::split(p) {
+            if let Some(parent) = archive_file.parent()
+                && !parent.as_os_str().is_empty()
+                && crate::ctx_menu::can_open_terminal(parent)
+            {
+                return parent.to_path_buf();
+            }
+        } else if crate::ctx_menu::can_open_terminal(p) {
+            return p.to_path_buf();
+        }
+    }
+    dirs::home_dir().unwrap_or_else(|| PathBuf::from(r"C:\"))
 }
 
 /// Lightweight ANSI-aware line buffer for ConPTY output.
@@ -57,10 +71,11 @@ pub fn ps_cd_command(dir: &Path) -> String {
 pub struct AnsiBuffer {
     pub lines: VecDeque<String>,
     current: String,
+    col: usize,
     utf8_tail: Vec<u8>,
     state: AnsiState,
     esc_buf: String,
-    pending_cr: bool,
+    replies: Vec<Vec<u8>>,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -122,8 +137,88 @@ impl AnsiBuffer {
 
     fn commit_line(&mut self) {
         self.lines.push_back(std::mem::take(&mut self.current));
+        self.col = 0;
         while self.lines.len() > MAX_LINES {
             self.lines.pop_front();
+        }
+    }
+
+    fn put_char(&mut self, ch: char) {
+        let count = self.current.chars().count();
+        if self.col == count {
+            self.current.push(ch);
+        } else if self.col > count {
+            for _ in count..self.col {
+                self.current.push(' ');
+            }
+            self.current.push(ch);
+        } else {
+            let mut rebuilt = String::with_capacity(self.current.len() + ch.len_utf8());
+            for (idx, existing) in self.current.chars().enumerate() {
+                rebuilt.push(if idx == self.col { ch } else { existing });
+            }
+            self.current = rebuilt;
+        }
+        self.col += 1;
+    }
+
+    fn erase_in_line(&mut self, mode: usize) {
+        match mode {
+            0 => {
+                if let Some((byte_idx, _)) = self.current.char_indices().nth(self.col) {
+                    self.current.truncate(byte_idx);
+                }
+            }
+            1 => {
+                let mut rebuilt = String::with_capacity(self.current.len());
+                for (idx, existing) in self.current.chars().enumerate() {
+                    rebuilt.push(if idx <= self.col { ' ' } else { existing });
+                }
+                self.current = rebuilt;
+            }
+            2 => {
+                self.current.clear();
+                self.col = 0;
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_csi(&mut self, final_ch: char) {
+        let params = self.esc_buf.as_str();
+        match final_ch {
+            // ConPTY `--inheritcursor` Device Status Report query: must reply `ESC[1;1R` or child console deadlocks.
+            'n' if params == "6" || params == "?6" => {
+                self.replies.push(b"\x1b[1;1R".to_vec());
+            }
+            'n' if params == "5" => {
+                self.replies.push(b"\x1b[0n".to_vec());
+            }
+            'c' if params.is_empty() || params == "0" => {
+                self.replies.push(b"\x1b[?1;0c".to_vec());
+            }
+            'J' if params == "2" || params == "3" => {
+                self.lines.clear();
+                self.current.clear();
+                self.col = 0;
+            }
+            'K' => {
+                let mode = params.parse::<usize>().unwrap_or(0);
+                self.erase_in_line(mode);
+            }
+            'C' => {
+                let n = params.parse::<usize>().unwrap_or(1).max(1);
+                self.col = self.col.saturating_add(n);
+            }
+            'D' => {
+                let n = params.parse::<usize>().unwrap_or(1).max(1);
+                self.col = self.col.saturating_sub(n);
+            }
+            'G' => {
+                let col1 = params.parse::<usize>().unwrap_or(1).max(1);
+                self.col = col1 - 1;
+            }
+            _ => {}
         }
     }
 
@@ -131,33 +226,28 @@ impl AnsiBuffer {
         match self.state {
             AnsiState::Normal => match ch {
                 '\x1b' => {
-                    if self.pending_cr {
-                        self.pending_cr = false;
-                        self.current.clear();
-                    }
                     self.state = AnsiState::Esc;
                 }
                 '\n' => {
-                    self.pending_cr = false;
                     self.commit_line();
                 }
                 '\r' => {
-                    // Defer clearing until we know whether the next character is `\n` (CRLF line ending)
-                    // or printable text (in-place overwrite such as a progress bar).
-                    self.pending_cr = true;
+                    self.col = 0;
                 }
                 '\x08' => {
-                    self.pending_cr = false;
-                    self.current.pop();
+                    if self.col > 0 {
+                        self.col -= 1;
+                        // If cursor was at the end of the line, drop trailing character immediately
+                        // so raw `abc\x08` without a following `CSI K` also yields `ab`.
+                        if self.col + 1 == self.current.chars().count() {
+                            self.current.pop();
+                        }
+                    }
                 }
                 '\x07' => {}
                 c if c.is_control() && c != '\t' => {}
                 c => {
-                    if self.pending_cr {
-                        self.pending_cr = false;
-                        self.current.clear();
-                    }
-                    self.current.push(c);
+                    self.put_char(c);
                 }
             },
             AnsiState::Esc => match ch {
@@ -171,10 +261,7 @@ impl AnsiBuffer {
             },
             AnsiState::Csi => {
                 if ('@'..='~').contains(&ch) {
-                    if ch == 'J' && (self.esc_buf == "2" || self.esc_buf == "3") {
-                        self.lines.clear();
-                        self.current.clear();
-                    }
+                    self.handle_csi(ch);
                     self.esc_buf.clear();
                     self.state = AnsiState::Normal;
                 } else if self.esc_buf.len() < 32 {
@@ -201,20 +288,35 @@ impl AnsiBuffer {
     pub fn clear(&mut self) {
         self.lines.clear();
         self.current.clear();
-        self.pending_cr = false;
+        self.col = 0;
+    }
+
+    pub fn take_replies(&mut self) -> Vec<Vec<u8>> {
+        std::mem::take(&mut self.replies)
     }
 }
 
 struct PtyHandle {
-    writer: Box<dyn Write + Send>,
-    master: Box<dyn MasterPty + Send>,
-    child: Box<dyn Child + Send + Sync>,
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    master: Option<Box<dyn MasterPty + Send>>,
+    child: Option<Box<dyn Child + Send + Sync>>,
 }
 
 impl Drop for PtyHandle {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child.take();
+        let master = self.master.take();
+        if child.is_some() || master.is_some() {
+            let _ = std::thread::Builder::new()
+                .name("aero-pty-drop".into())
+                .spawn(move || {
+                    if let Some(mut c) = child {
+                        let _ = c.kill();
+                        let _ = c.wait();
+                    }
+                    drop(master);
+                });
+        }
     }
 }
 
@@ -280,18 +382,17 @@ impl TerminalPane {
                 return;
             }
         };
-        let mut writer = match pair.master.take_writer() {
-            Ok(w) => w,
+        let writer = match pair.master.take_writer() {
+            Ok(w) => Arc::new(Mutex::new(w)),
             Err(e) => {
                 self.error = Some(format!("Error creando escritor ConPTY: {e}"));
                 return;
             }
         };
-        // Ensure clean UTF-8 output inside Windows PowerShell 5.1 as well as pwsh 7+.
-        let _ = writer.write_all(b"[Console]::OutputEncoding=[System.Text.UTF8Encoding]::new()\r\nClear-Host\r\n");
-        let _ = writer.flush();
 
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<Vec<u8>>();
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<()>();
+        let reader_buf = self.buffer.clone();
+        let reader_writer = writer.clone();
         std::thread::Builder::new()
             .name("aero-pty-reader".into())
             .spawn(move || {
@@ -300,7 +401,22 @@ impl TerminalPane {
                     match reader.read(&mut buf) {
                         Ok(0) | Err(_) => break,
                         Ok(n) => {
-                            if tx.unbounded_send(buf[..n].to_vec()).is_err() {
+                            let replies = match reader_buf.lock() {
+                                Ok(mut b) => {
+                                    b.push_bytes(&buf[..n]);
+                                    b.take_replies()
+                                }
+                                Err(_) => break,
+                            };
+                            if !replies.is_empty()
+                                && let Ok(mut w) = reader_writer.lock()
+                            {
+                                for r in replies {
+                                    let _ = w.write_all(&r);
+                                }
+                                let _ = w.flush();
+                            }
+                            if tx.unbounded_send(()).is_err() {
                                 break;
                             }
                         }
@@ -312,26 +428,15 @@ impl TerminalPane {
         let buffer_ref = self.buffer.clone();
         cx.spawn(async move |this, cx| {
             use futures::StreamExt;
-            let mut pending = Vec::with_capacity(8192);
-            while let Some(chunk) = rx.next().await {
-                pending.extend_from_slice(&chunk);
-                // Coalesce burst output (e.g. `cargo build`, `dir /s`) to ~60 FPS before locking or notifying.
+            while rx.next().await.is_some() {
+                // Coalesce burst output (e.g. `cargo build`, `dir /s`) to ~60 FPS before snapshotting/notifying.
                 cx.background_executor().timer(COALESCE_INTERVAL).await;
-                while let Ok(more) = rx.try_recv() {
-                    pending.extend_from_slice(&more);
-                    if pending.len() >= 256 * 1024 {
-                        break;
-                    }
-                }
-                let snapshot = {
-                    let Ok(mut b) = buffer_ref.lock() else {
-                        pending.clear();
-                        continue;
-                    };
-                    b.push_bytes(&pending);
-                    pending.clear();
-                    b.snapshot()
+                while rx.try_recv().is_ok() {}
+                let Ok(b) = buffer_ref.lock() else {
+                    continue;
                 };
+                let snapshot = b.snapshot();
+                drop(b);
                 let snap = Rc::new(snapshot);
                 if this
                     .update(cx, |pane, cx| {
@@ -355,27 +460,28 @@ impl TerminalPane {
         })
         .detach();
 
-        self.pty = Some(PtyHandle { writer, master: pair.master, child });
+        self.pty = Some(PtyHandle {
+            writer,
+            master: Some(pair.master),
+            child: Some(child),
+        });
         self.error = None;
     }
 
     pub fn send_bytes(&mut self, bytes: &[u8]) {
-        if let Some(pty) = &mut self.pty {
-            let _ = pty.writer.write_all(bytes);
-            let _ = pty.writer.flush();
+        if let Some(pty) = &self.pty
+            && let Ok(mut w) = pty.writer.lock()
+        {
+            let _ = w.write_all(bytes);
+            let _ = w.flush();
         }
     }
 
-    #[allow(dead_code)]
-    pub fn sync_dir(&mut self, dir: &Path) {
-        self.cwd = dir.to_path_buf();
-        let cmd = ps_cd_command(dir);
-        self.send_bytes(cmd.as_bytes());
-    }
-
     pub fn resize_cols_rows(&mut self, cols: u16, rows: u16) {
-        if let Some(pty) = &mut self.pty {
-            let _ = pty.master.resize(PtySize {
+        if let Some(pty) = &mut self.pty
+            && let Some(master) = &pty.master
+        {
+            let _ = master.resize(PtySize {
                 rows: rows.max(4),
                 cols: cols.max(20),
                 pixel_width: 0,
@@ -567,9 +673,9 @@ impl Render for TerminalPane {
 
 #[cfg(test)]
 mod tests {
-    use std::path::Path;
+    use std::path::{Path, PathBuf};
 
-    use super::{AnsiBuffer, ps_cd_command};
+    use super::{AnsiBuffer, resolve_initial_cwd};
 
     #[test]
     fn ansi_buffer_strips_escape_codes_and_preserves_utf8() {
@@ -585,9 +691,19 @@ mod tests {
     }
 
     #[test]
-    fn ps_cd_command_escapes_single_quotes() {
-        let cmd = ps_cd_command(Path::new(r"C:\Users\O'Brien\Docs"));
-        assert_eq!(cmd, "Set-Location -LiteralPath 'C:\\Users\\O''Brien\\Docs'\r\n");
+    fn resolve_initial_cwd_handles_local_archive_and_virtual_locations() {
+        let tmp = std::env::temp_dir();
+        assert_eq!(resolve_initial_cwd(Some(&tmp)), tmp);
+
+        let fake_zip = tmp.join("pack.zip");
+        std::fs::write(&fake_zip, [0x50, 0x4b, 0x05, 0x06, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]).unwrap();
+        let inside = fake_zip.join("inner").join("doc.txt");
+        assert_eq!(resolve_initial_cwd(Some(&inside)), tmp);
+        let _ = std::fs::remove_file(&fake_zip);
+
+        let fallback = dirs::home_dir().unwrap_or_else(|| PathBuf::from(r"C:\"));
+        assert_eq!(resolve_initial_cwd(None), fallback);
+        assert_eq!(resolve_initial_cwd(Some(Path::new(r"\\server"))), fallback);
     }
 
     #[test]
@@ -597,5 +713,98 @@ mod tests {
         assert!(is_near_bottom(-480.0, 500.0));
         assert!(is_near_bottom(-500.0, 500.0));
         assert!(!is_near_bottom(-200.0, 500.0));
+    }
+
+    #[test]
+    fn ansi_buffer_replies_to_conpty_dsr_split_across_chunks_and_keeps_prompt() {
+        let mut buf = AnsiBuffer::default();
+        buf.push_bytes(b"\x1b[?9001h\x1b[?1004h\x1b[");
+        assert!(buf.take_replies().is_empty());
+        buf.push_bytes(b"6nPS C:\\Temp> \r\x1b[12C");
+        assert_eq!(buf.take_replies(), vec![b"\x1b[1;1R".to_vec()]);
+        let snap = buf.snapshot();
+        assert!(
+            snap.iter().any(|l| l.contains("PS C:\\Temp>")),
+            "expected prompt to survive CR + cursor-forward CSI, got: {snap:?}"
+        );
+    }
+
+    #[test]
+    fn conpty_shell_starts_in_active_dir_and_executes_command() {
+        use std::io::{Read, Write};
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+        use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+
+        let tmp = std::env::temp_dir().join(format!("aerofiles-bug08-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&tmp);
+
+        let pty_system = NativePtySystem::default();
+        let pair = pty_system
+            .openpty(PtySize { rows: 14, cols: 110, pixel_width: 0, pixel_height: 0 })
+            .expect("openpty");
+        let mut cmd = CommandBuilder::new("powershell.exe");
+        cmd.args(["-NoLogo", "-NoProfile"]);
+        cmd.cwd(&tmp);
+        let mut child = pair.slave.spawn_command(cmd).expect("spawn powershell");
+        drop(pair.slave);
+
+        let mut reader = pair.master.try_clone_reader().expect("clone reader");
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().expect("take writer")));
+        let buf = Arc::new(Mutex::new(AnsiBuffer::default()));
+
+        let buf_reader = buf.clone();
+        let writer_reader = writer.clone();
+        std::thread::spawn(move || {
+            let mut chunk = [0u8; 4096];
+            while let Ok(n) = reader.read(&mut chunk) {
+                if n == 0 {
+                    break;
+                }
+                let replies = {
+                    let mut b = buf_reader.lock().unwrap();
+                    b.push_bytes(&chunk[..n]);
+                    b.take_replies()
+                };
+                if !replies.is_empty()
+                    && let Ok(mut w) = writer_reader.lock()
+                {
+                    for r in replies {
+                        let _ = w.write_all(&r);
+                    }
+                    let _ = w.flush();
+                }
+            }
+        });
+
+        // Wait briefly for handshake, then ask PowerShell to print CWD + marker.
+        std::thread::sleep(Duration::from_millis(300));
+        {
+            let mut w = writer.lock().unwrap();
+            let _ = w.write_all(b"Write-Output \"CWD=$($PWD.Path)|AERO_BUG08_OK\"\r");
+            let _ = w.flush();
+        }
+
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let expected_cwd = format!("CWD={}|AERO_BUG08_OK", tmp.display());
+        let mut matched = false;
+        while Instant::now() < deadline {
+            let snap = buf.lock().unwrap().snapshot();
+            if snap.iter().any(|l| l.contains(&expected_cwd)) {
+                matched = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+
+        let final_snap = buf.lock().unwrap().snapshot();
+        let _ = child.kill();
+        let _ = child.wait();
+        let _ = std::fs::remove_dir_all(&tmp);
+
+        assert!(
+            matched,
+            "ConPTY shell did not produce expected CWD marker `{expected_cwd}`; buffer lines: {final_snap:?}"
+        );
     }
 }

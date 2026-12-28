@@ -4462,21 +4462,14 @@ impl Workspace {
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         use crate::aero_panels::AeroPanels;
-        use crate::terminal_pane::TerminalEvent;
-        let active_dir = self
-            .active_tab()
-            .read(cx)
-            .location()
-            .path()
-            .map(Path::to_path_buf)
-            .or_else(dirs::home_dir)
-            .unwrap_or_else(|| PathBuf::from(r"C:\"));
+        use crate::terminal_pane::{TerminalEvent, resolve_initial_cwd};
         if self.panels.terminal.is_some() {
             self.panels.close_terminal();
             self.focus_active(window, cx);
             cx.notify();
             return;
         }
+        let active_dir = resolve_initial_cwd(self.active_tab().read(cx).location().path());
         let pane = AeroPanels::new_terminal_entity(active_dir, window, cx);
         let sub = cx.subscribe_in(&pane, window, |this, _, ev: &TerminalEvent, window, cx| {
             if AeroPanels::terminal_event_is_close(ev) {
