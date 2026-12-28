@@ -97,6 +97,7 @@ pub struct AnsiBuffer {
     pub lines: VecDeque<String>,
     current: String,
     col: usize,
+    last_cup_row: Option<usize>,
     utf8_tail: Vec<u8>,
     state: AnsiState,
     esc_buf: String,
@@ -163,6 +164,7 @@ impl AnsiBuffer {
     fn commit_line(&mut self) {
         self.lines.push_back(std::mem::take(&mut self.current));
         self.col = 0;
+        self.last_cup_row = None;
         while self.lines.len() > MAX_LINES {
             self.lines.pop_front();
         }
@@ -226,10 +228,51 @@ impl AnsiBuffer {
                 self.lines.clear();
                 self.current.clear();
                 self.col = 0;
+                self.last_cup_row = None;
             }
             'K' => {
                 let mode = params.parse::<usize>().unwrap_or(0);
                 self.erase_in_line(mode);
+            }
+            'X' => {
+                let n = params.parse::<usize>().unwrap_or(1).max(1);
+                let count = self.current.chars().count();
+                if self.col < count {
+                    if self.col + n >= count {
+                        if let Some((byte_idx, _)) = self.current.char_indices().nth(self.col) {
+                            self.current.truncate(byte_idx);
+                        }
+                    } else {
+                        let mut rebuilt = String::with_capacity(self.current.len());
+                        for (idx, existing) in self.current.chars().enumerate() {
+                            rebuilt.push(if idx >= self.col && idx < self.col + n { ' ' } else { existing });
+                        }
+                        self.current = rebuilt;
+                    }
+                }
+            }
+            'H' | 'f' => {
+                let mut parts = params.split(';');
+                let row1 = parts
+                    .next()
+                    .and_then(|s| if s.is_empty() { Some(1) } else { s.parse::<usize>().ok() })
+                    .unwrap_or(1)
+                    .max(1);
+                let col1 = parts
+                    .next()
+                    .and_then(|s| if s.is_empty() { Some(1) } else { s.parse::<usize>().ok() })
+                    .unwrap_or(1)
+                    .max(1);
+                if let Some(prev_row) = self.last_cup_row
+                    && row1 > prev_row
+                    && !self.current.is_empty()
+                {
+                    for _ in 0..(row1 - prev_row).min(32) {
+                        self.commit_line();
+                    }
+                }
+                self.last_cup_row = Some(row1);
+                self.col = col1 - 1;
             }
             'C' => {
                 let n = params.parse::<usize>().unwrap_or(1).max(1);
@@ -314,6 +357,7 @@ impl AnsiBuffer {
         self.lines.clear();
         self.current.clear();
         self.col = 0;
+        self.last_cup_row = None;
     }
 
     pub fn take_replies(&mut self) -> Vec<Vec<u8>> {
@@ -755,6 +799,12 @@ impl Render for TerminalPane {
             .border_t_1()
             .border_color(if focused { p.accent } else { p.border })
             .track_focus(&self.focus)
+            .key_context(crate::actions::TERMINAL_CTX)
+            .on_action(cx.listener(|this, _: &crate::actions::TerminalClear, _, cx| {
+                this.clear_from_shortcut();
+                cx.notify();
+                cx.stop_propagation();
+            }))
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
                 window.focus(&this.focus, cx);
             }))
@@ -1202,5 +1252,18 @@ mod tests {
             }
             other => panic!("expected PastePlan::Confirm for newline-terminated paste, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn psreadline_cup_cursor_repositioning_overwrites_in_place_without_duplicating_prefix() {
+        let mut buf = AnsiBuffer::default();
+        // ConPTY startup screen + PSReadLine incremental token repainting via `ESC[row;colH`:
+        buf.push_bytes(b"\x1b[2J\x1b[m\x1b[HPS C:\\Temp> ");
+        buf.push_bytes(b"\x1b[?25l\x1b[1;13H\x1b[93ms\x1b[?25h");
+        buf.push_bytes(b"\x1b[?25l\x1b[1;13H\x1b[93msc\x1b[?25h");
+        buf.push_bytes(b"\x1b[?25l\x1b[1;13H\x1b[93msc\x1b[0m a\x1b[?25h");
+        buf.push_bytes(b"\x1b[?25l\x1b[1;13H\x1b[93msc\x1b[0m altgr.txt\x1b[?25h\r\n");
+        let snap = buf.snapshot();
+        assert_eq!(snap[0], "PS C:\\Temp> sc altgr.txt");
     }
 }
