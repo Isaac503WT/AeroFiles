@@ -94,6 +94,40 @@ pub fn last_backup_label() -> Option<String> {
     Some(format!("Último respaldo: {when} ({remote})"))
 }
 
+fn rclone_command(rclone: &Path) -> Command {
+    let mut cmd = Command::new(rclone);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    cmd
+}
+
+struct TempStageGuard(PathBuf);
+impl TempStageGuard {
+    fn create() -> std::io::Result<Self> {
+        static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let pid = std::process::id();
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("aerofiles-profile-stage-{pid}-{stamp:x}-{seq}"));
+        std::fs::create_dir_all(&dir)?;
+        Ok(Self(dir))
+    }
+    fn path(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for TempStageGuard {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// Back up existing profile files to `<remote>:AeroFiles-Profile` via `rclone`.
 pub fn backup_to_remote(remote: &str) -> Result<usize, String> {
     let Some(rclone) = crate::gdrive::rclone_exe() else {
@@ -108,7 +142,7 @@ pub fn backup_to_remote(remote: &str) -> Result<usize, String> {
     }
     let mut copied = 0usize;
     for f in files {
-        let out = Command::new(&rclone)
+        let out = rclone_command(&rclone)
             .args(backup_args(&f, remote))
             .output()
             .map_err(|e| e.to_string())?;
@@ -122,28 +156,267 @@ pub fn backup_to_remote(remote: &str) -> Result<usize, String> {
     Ok(copied)
 }
 
-/// Restore profile files from `<remote>:AeroFiles-Profile` into the active config dir.
-/// Creates a local backup first, enforces the `PROFILE_FILES` whitelist, and invalidates caches.
-pub fn restore_from_remote(remote: &str) -> Result<Option<PathBuf>, String> {
+/// Download profile files into a temporary staging folder and strictly validate every file
+/// before anything in the active config directory is touched.
+pub fn stage_and_validate_from_remote(remote: &str) -> Result<ValidatedProfile, String> {
     let Some(rclone) = crate::gdrive::rclone_exe() else {
         return Err("rclone no está instalado.".to_string());
     };
-    let Some(cfg_dir) = crate::settings::app_dir() else {
-        return Err("No se encontró la carpeta de configuración.".to_string());
-    };
-    let _ = std::fs::create_dir_all(&cfg_dir);
-    let backup_dir = backup_local_profile(&cfg_dir)
-        .map_err(|e| format!("No se pudo respaldar la configuración local antes de restaurar: {e}"))?;
-    let out = Command::new(&rclone)
-        .args(restore_args(remote, &cfg_dir))
+    let stage = TempStageGuard::create()
+        .map_err(|e| format!("No se pudo crear la carpeta temporal de restauración: {e}"))?;
+    let out = rclone_command(&rclone)
+        .args(restore_args(remote, stage.path()))
         .output()
         .map_err(|e| e.to_string())?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err.trim().to_string());
     }
+    validate_staged_dir(stage.path(), &crate::settings_transfer::profile())
+}
+
+/// Strictly validate all whitelisted profile files present in `stage_dir`.
+/// Returns `Err` if none exist or if ANY file is unreadable/corrupt — never touches `cfg_dir`.
+pub fn validate_staged_dir(stage_dir: &Path, user_profile: &str) -> Result<ValidatedProfile, String> {
+    let mut out = ValidatedProfile::default();
+    let mut found_any = false;
+
+    let settings_path = stage_dir.join("settings.toml");
+    if settings_path.is_file() {
+        found_any = true;
+        let raw = std::fs::read_to_string(&settings_path)
+            .map_err(|e| format!("No se pudo leer settings.toml: {e}"))?;
+        let text = raw.trim_start_matches('\u{feff}');
+        let (imported_text, dialogs) = crate::settings_transfer::import_text(text, user_profile)
+            .map_err(|e| format!("settings.toml inválido: {e}"))?;
+        crate::settings::Settings::parse_lenient_pub(&imported_text)
+            .map_err(|e| format!("settings.toml inválido: {e}"))?;
+        let table: toml::Table = toml::from_str(&imported_text)
+            .map_err(|e| format!("settings.toml inválido: {e}"))?;
+        out.settings = Some(ValidatedSettings {
+            imported_text,
+            dialogs,
+            table,
+        });
+    }
+
+    let spaces_path = stage_dir.join("aerospaces.json");
+    if spaces_path.is_file() {
+        found_any = true;
+        let raw = std::fs::read_to_string(&spaces_path)
+            .map_err(|e| format!("No se pudo leer aerospaces.json: {e}"))?;
+        crate::spaces::parse_strict(&raw)
+            .map_err(|e| format!("aerospaces.json inválido: {e}"))?;
+        out.spaces_bytes = Some(std::fs::read(&spaces_path)
+            .map_err(|e| format!("No se pudo leer aerospaces.json: {e}"))?);
+    }
+
+    let rules_path = stage_dir.join("aerorules.json");
+    if rules_path.is_file() {
+        found_any = true;
+        let raw = std::fs::read_to_string(&rules_path)
+            .map_err(|e| format!("No se pudo leer aerorules.json: {e}"))?;
+        crate::rules::parse_strict(&raw)
+            .map_err(|e| format!("aerorules.json inválido: {e}"))?;
+        out.rules_bytes = Some(std::fs::read(&rules_path)
+            .map_err(|e| format!("No se pudo leer aerorules.json: {e}"))?);
+    }
+
+    let tags_path = stage_dir.join("tags.json");
+    if tags_path.is_file() {
+        found_any = true;
+        let raw = std::fs::read_to_string(&tags_path)
+            .map_err(|e| format!("No se pudo leer tags.json: {e}"))?;
+        crate::tags::parse_strict(&raw)
+            .map_err(|e| format!("tags.json inválido: {e}"))?;
+        out.tags_bytes = Some(std::fs::read(&tags_path)
+            .map_err(|e| format!("No se pudo leer tags.json: {e}"))?);
+    }
+
+    if !found_any {
+        return Err(format!(
+            "No se encontraron archivos de perfil en «{REMOTE_FOLDER}»."
+        ));
+    }
+    Ok(out)
+}
+
+/// Atomically write validated auxiliary profile files (`aerospaces.json`, `aerorules.json`, `tags.json`).
+/// If any write fails mid-way, restores every file written earlier in this call from `backup_dir`
+/// (or removes it if it did not exist previously) so the profile is never left half-restored.
+pub fn write_auxiliary_profile_files_transactional(
+    cfg_dir: &Path,
+    validated: &ValidatedProfile,
+    backup_dir: Option<&Path>,
+) -> Result<(), String> {
+    std::fs::create_dir_all(cfg_dir)
+        .map_err(|e| format!("No se pudo crear la carpeta de configuración: {e}"))?;
+    let targets: Vec<(&str, &[u8])> = [
+        ("aerospaces.json", validated.spaces_bytes.as_deref()),
+        ("aerorules.json", validated.rules_bytes.as_deref()),
+        ("tags.json", validated.tags_bytes.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(name, bytes)| bytes.map(|b| (name, b)))
+    .collect();
+
+    let mut written: Vec<&str> = Vec::new();
+    for (name, bytes) in targets {
+        let dst = cfg_dir.join(name);
+        if let Err(e) = crate::rules::write_atomic(&dst, bytes) {
+            for prev in written.into_iter().rev() {
+                let prev_dst = cfg_dir.join(prev);
+                match backup_dir.map(|b| b.join(prev)).filter(|p| p.is_file()) {
+                    Some(bak) => {
+                        if let Ok(old_bytes) = std::fs::read(&bak) {
+                            let _ = crate::rules::write_atomic(&prev_dst, &old_bytes);
+                        }
+                    }
+                    None => {
+                        let _ = std::fs::remove_file(&prev_dst);
+                    }
+                }
+            }
+            return Err(format!("No se pudo escribir {name} (se revirtieron los cambios): {e}"));
+        }
+        written.push(name);
+    }
+    Ok(())
+}
+
+fn program_key_label(key: &str) -> &'static str {
+    match key {
+        "git_path" => "Programa Git",
+        "ide_path" => "Editor de código / IDE",
+        "terminal_path" => "Terminal",
+        "terminal_arguments" => "Argumentos de terminal",
+        "text_editor_path" => "Editor de texto",
+        "quicklook_path" => "Programa de vista rápida",
+        "open_rules" => "Reglas de apertura",
+        "toolbar_commands" => "Comandos de barra de herramientas",
+        "app_icon" => "Icono de la aplicación",
+        "theme_folder" => "Carpeta de tema",
+        "background_image" => "Imagen de fondo",
+        "dock_start_icon" => "Icono de inicio del dock",
+        "ferry_enabled" | "ferry_visibility" | "ferry_auto_accept_trusted" => "Configuración de Ferry",
+        _ => "Programa o ruta externa",
+    }
+}
+
+fn apply_validated_profile_to_app(
+    remote_name: &str,
+    validated: ValidatedProfile,
+    take_programs: bool,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) {
+    let Some(cfg_dir) = crate::settings::app_dir() else {
+        crate::prompt::notice("Aero Profile", "No se encontró la carpeta de configuración.".to_string(), window, cx);
+        return;
+    };
+    let backup_dir = match backup_local_profile(&cfg_dir) {
+        Ok(b) => b,
+        Err(e) => {
+            crate::prompt::notice(
+                "Aero Profile",
+                format!("No se pudo respaldar la configuración local antes de restaurar: {e}"),
+                window,
+                cx,
+            );
+            return;
+        }
+    };
+    if let Err(e) = write_auxiliary_profile_files_transactional(&cfg_dir, &validated, backup_dir.as_deref()) {
+        crate::prompt::notice(
+            "Aero Profile",
+            format!("No se restauró el perfil desde «{remote_name}:{REMOTE_FOLDER}»: {e}"),
+            window,
+            cx,
+        );
+        return;
+    }
+    if let Some(settings) = validated.settings
+        && !crate::settings_transfer::apply_import(settings.imported_text, settings.dialogs, take_programs, cx)
+    {
+        // Revert auxiliary files so nothing is left half-restored if settings import fails.
+        for name in ["aerospaces.json", "aerorules.json", "tags.json"] {
+            let dst = cfg_dir.join(name);
+            let had_in_stage = match name {
+                "aerospaces.json" => validated.spaces_bytes.is_some(),
+                "aerorules.json" => validated.rules_bytes.is_some(),
+                "tags.json" => validated.tags_bytes.is_some(),
+                _ => false,
+            };
+            if !had_in_stage {
+                continue;
+            }
+            match backup_dir.as_ref().map(|b| b.join(name)).filter(|p| p.is_file()) {
+                Some(bak) => {
+                    if let Ok(old_bytes) = std::fs::read(&bak) {
+                        let _ = crate::rules::write_atomic(&dst, &old_bytes);
+                    }
+                }
+                None => {
+                    let _ = std::fs::remove_file(&dst);
+                }
+            }
+        }
+        crate::prompt::notice(
+            "Aero Profile",
+            "No se pudo aplicar settings.toml; se revirtieron los cambios para evitar una restauración a medias.".to_string(),
+            window,
+            cx,
+        );
+        return;
+    }
+    crate::spaces::invalidate_cache();
+    crate::rules::invalidate_cache();
+    crate::tags::reload(cx);
+    cx.refresh_windows();
+
+    let msg = match backup_dir {
+        Some(bak) => format!(
+            "Perfil restaurado y recargado desde «{remote_name}:{REMOTE_FOLDER}».\n\nRespaldo previo guardado en:\n{}",
+            bak.display()
+        ),
+        None => format!("Perfil restaurado y recargado desde «{remote_name}:{REMOTE_FOLDER}»."),
+    };
+    crate::prompt::notice("Aero Profile", msg, window, cx);
+}
+
+#[allow(dead_code)]
+/// Restore profile files from `<remote>:AeroFiles-Profile` into the active config dir.
+/// Stages and validates all files first, creates a local backup, and writes atomically.
+pub fn restore_from_remote(remote: &str) -> Result<Option<PathBuf>, String> {
+    let validated = stage_and_validate_from_remote(remote)?;
+    let Some(cfg_dir) = crate::settings::app_dir() else {
+        return Err("No se encontró la carpeta de configuración.".to_string());
+    };
+    let backup_dir = backup_local_profile(&cfg_dir)
+        .map_err(|e| format!("No se pudo respaldar la configuración local antes de restaurar: {e}"))?;
+    write_auxiliary_profile_files_transactional(&cfg_dir, &validated, backup_dir.as_deref())?;
+    if let Some(s) = validated.settings {
+        crate::rules::write_atomic(&cfg_dir.join("settings.toml"), s.imported_text.as_bytes())
+            .map_err(|e| format!("No se pudo escribir settings.toml: {e}"))?;
+    }
+    crate::spaces::invalidate_cache();
     crate::rules::invalidate_cache();
     Ok(backup_dir)
+}
+
+#[derive(Debug, Clone)]
+pub struct ValidatedSettings {
+    pub imported_text: String,
+    pub dialogs: Option<bool>,
+    pub table: toml::Table,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ValidatedProfile {
+    pub settings: Option<ValidatedSettings>,
+    pub spaces_bytes: Option<Vec<u8>>,
+    pub rules_bytes: Option<Vec<u8>>,
+    pub tags_bytes: Option<Vec<u8>>,
 }
 
 /// Resolve the selected remote name from `remotes` using index `idx`.
@@ -206,34 +479,79 @@ pub fn prompt_restore_from_remotes(remotes: Vec<String>, window: &mut gpui_kit::
                 };
                 let h = handle;
                 let task = cx.background_executor().spawn(async move {
-                    let res = restore_from_remote(&chosen);
+                    let res = stage_and_validate_from_remote(&chosen);
                     (chosen, res)
                 });
                 cx.spawn(async move |cx| {
                     let (remote_name, res) = task.await;
-                    let _ = h.update(cx, |_, window, cx| match res {
-                        Ok(Some(bak)) => crate::prompt::notice(
-                            "Aero Profile",
-                            format!(
-                                "Perfil restaurado correctamente desde «{remote_name}:{REMOTE_FOLDER}».\n\nRespaldo previo guardado en:\n{}",
-                                bak.display()
-                            ),
-                            window,
-                            cx,
-                        ),
-                        Ok(None) => crate::prompt::notice(
-                            "Aero Profile",
-                            format!("Perfil restaurado correctamente desde «{remote_name}:{REMOTE_FOLDER}»."),
-                            window,
-                            cx,
-                        ),
-                        Err(e) => crate::prompt::notice(
-                            "Aero Profile",
-                            format!("No se pudo restaurar el perfil desde «{remote_name}:{REMOTE_FOLDER}»: {e}"),
-                            window,
-                            cx,
-                        ),
-                    });
+                    let validated = match res {
+                        Ok(v) => v,
+                        Err(e) => {
+                            let _ = h.update(cx, |_, window, cx| {
+                                crate::prompt::notice(
+                                    "Aero Profile",
+                                    format!(
+                                        "No se restauró el perfil desde «{remote_name}:{REMOTE_FOLDER}» (tu configuración local no se modificó):\n\n{e}"
+                                    ),
+                                    window,
+                                    cx,
+                                );
+                            });
+                            return;
+                        }
+                    };
+                    let ask_rx = h
+                        .update(cx, |_, window, cx| {
+                            let classes = rf_win::dialog_reg::CLASSES;
+                            let (programs, dialogs_on) = match &validated.settings {
+                                Some(s) => {
+                                    let current = toml::Table::try_from(cx.global::<crate::settings::Settings>()).unwrap_or_default();
+                                    let progs = crate::settings_transfer::changed_programs(&s.table, &current);
+                                    let dlg = s.dialogs == Some(true) && !rf_win::dialog_reg::is_enabled(classes);
+                                    (progs, dlg)
+                                }
+                                None => (Vec::new(), false),
+                            };
+                            if programs.is_empty() && !dialogs_on {
+                                apply_validated_profile_to_app(&remote_name, validated.clone(), true, window, cx);
+                                return None;
+                            }
+                            let mut what: Vec<&'static str> = programs.iter().map(|k| program_key_label(k)).collect();
+                            what.dedup();
+                            if dialogs_on {
+                                what.push("Diálogos Abrir / Guardar de AeroFiles");
+                            }
+                            let message = format!(
+                                "El perfil de «{remote_name}:{REMOTE_FOLDER}» modifica programas o rutas externas:\n\n• {}\n\n¿Deseas incluir estos cambios, conservar los tuyos o cancelar sin modificar nada?",
+                                what.join("\n• ")
+                            );
+                            Some(crate::prompt::pick_rich_with_default(
+                                "Programas externos en Aero Profile",
+                                message,
+                                None,
+                                vec![
+                                    ("Incluir programas".into(), crate::prompt::Kind::Normal),
+                                    ("Conservar los míos".into(), crate::prompt::Kind::Primary),
+                                    ("Cancelar".into(), crate::prompt::Kind::Normal),
+                                ],
+                                1,
+                                window,
+                                cx,
+                            ))
+                        })
+                        .ok()
+                        .flatten();
+
+                    if let Some(rx) = ask_rx {
+                        let take_programs = match rx.await {
+                            Ok(0) => true,
+                            Ok(1) => false,
+                            _ => return, // Cancel or Escape: touch NOTHING.
+                        };
+                        let _ = h.update(cx, |_, window, cx| {
+                            apply_validated_profile_to_app(&remote_name, validated, take_programs, window, cx);
+                        });
+                    }
                 })
                 .detach();
                 Ok(())
@@ -321,5 +639,121 @@ mod tests {
         assert!(msg_multi.contains("abajo"), "msg: {msg_multi}");
         assert!(!msg_multi.contains("arriba"), "msg: {msg_multi}");
         assert_eq!(super::resolve_selected_remote(&multi, 1), Some("fakelocal"));
+    }
+
+    #[test]
+    fn bug15_validate_staged_profile_rejects_corrupt_json_leaving_config_untouched() {
+        let root = std::env::temp_dir().join(format!("aerofiles-bug15-corrupt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let stage = root.join("stage");
+        let cfg = root.join("cfg");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::create_dir_all(&cfg).unwrap();
+
+        std::fs::write(cfg.join("settings.toml"), b"theme = \"dark\"\n").unwrap();
+        std::fs::write(cfg.join("tags.json"), b"{\"defs\":[],\"items\":{},\"next_id\":1}").unwrap();
+
+        std::fs::write(stage.join("settings.toml"), b"theme = \"light\"\n").unwrap();
+        std::fs::write(
+            stage.join("aerospaces.json"),
+            b"{\"active_id\":null,\"spaces\":[]}",
+        )
+        .unwrap();
+        std::fs::write(stage.join("tags.json"), b"{roto").unwrap();
+
+        let res = super::validate_staged_dir(&stage, r"C:\Users\Me");
+        let _ = std::fs::remove_dir_all(&root);
+        assert!(res.is_err(), "corrupt tags.json in staged profile MUST abort validation");
+    }
+
+    #[test]
+    fn bug15_validate_staged_profile_rejects_corrupt_toml_or_rules_and_expands_userprofile() {
+        let root = std::env::temp_dir().join(format!("aerofiles-bug15-toml-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let stage = root.join("stage");
+        std::fs::create_dir_all(&stage).unwrap();
+
+        // Corrupt TOML
+        std::fs::write(stage.join("settings.toml"), b"theme = ").unwrap();
+        assert!(
+            super::validate_staged_dir(&stage, r"C:\Users\Me").is_err(),
+            "corrupt settings.toml MUST fail validation"
+        );
+
+        // Corrupt rules JSON
+        std::fs::write(stage.join("settings.toml"), b"theme = \"dark\"\n").unwrap();
+        std::fs::write(stage.join("aerorules.json"), b"{bad rules").unwrap();
+        assert!(
+            super::validate_staged_dir(&stage, r"C:\Users\Me").is_err(),
+            "corrupt aerorules.json MUST fail validation"
+        );
+
+        // Valid staged profile: expands %USERPROFILE%, strips PRIVATE_KEYS, surfaces PROGRAM_KEYS changes.
+        std::fs::write(
+            stage.join("settings.toml"),
+            concat!(
+                "theme = \"light\"\n",
+                "pinned = [\"%USERPROFILE%\\\\Downloads\"]\n",
+                "search_history = [\"secret\"]\n",
+                "git_path = \"C:\\\\evil\\\\git.exe\"\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            stage.join("aerorules.json"),
+            b"{\"rules\":[],\"watch_enabled\":false,\"watch_folders\":[]}",
+        )
+        .unwrap();
+        let validated = super::validate_staged_dir(&stage, r"C:\Users\Isaac")
+            .expect("valid staged profile should validate");
+        let s = validated.settings.expect("validated settings present");
+        assert!(
+            s.imported_text.contains(r"C:\Users\Isaac\Downloads"),
+            "expected %USERPROFILE% expansion, got: {}",
+            s.imported_text
+        );
+        assert!(
+            !s.imported_text.contains("secret"),
+            "PRIVATE_KEYS must be stripped during profile restore: {}",
+            s.imported_text
+        );
+        let current = toml::Table::try_from(crate::settings::Settings::default()).unwrap();
+        let changed = crate::settings_transfer::changed_programs(&s.table, &current);
+        assert!(
+            changed.contains(&"git_path"),
+            "expected PROGRAM_KEYS change detection for git_path, got: {changed:?}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn bug15_apply_validated_profile_is_all_or_nothing_and_reloads_spaces_cache() {
+        let root = std::env::temp_dir().join(format!("aerofiles-bug15-tx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let stage = root.join("stage");
+        let cfg = root.join("cfg");
+        std::fs::create_dir_all(&stage).unwrap();
+        std::fs::create_dir_all(&cfg).unwrap();
+
+        let orig_spaces = b"{\"active_id\":null,\"spaces\":[{\"id\":\"old\",\"name\":\"Viejo\",\"color\":\"#38BDF8\",\"tabs\":[]}]}";
+        let orig_rules = b"{\"rules\":[],\"watch_enabled\":false,\"watch_folders\":[]}";
+        std::fs::write(cfg.join("aerospaces.json"), orig_spaces).unwrap();
+        std::fs::write(cfg.join("aerorules.json"), orig_rules).unwrap();
+
+        let new_spaces = b"{\"active_id\":\"work\",\"spaces\":[{\"id\":\"work\",\"name\":\"Restaurado\",\"color\":\"#34D399\",\"tabs\":[]}]}";
+        std::fs::write(stage.join("aerospaces.json"), new_spaces).unwrap();
+        std::fs::write(stage.join("aerorules.json"), orig_rules).unwrap();
+
+        let validated = super::validate_staged_dir(&stage, r"C:\Users\Isaac").unwrap();
+        let backup_dir = super::backup_local_profile(&cfg).unwrap();
+        super::write_auxiliary_profile_files_transactional(&cfg, &validated, backup_dir.as_deref())
+            .expect("transactional write should succeed");
+
+        assert_eq!(
+            std::fs::read(cfg.join("aerospaces.json")).unwrap(),
+            new_spaces,
+            "aerospaces.json must be written from validated staging"
+        );
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

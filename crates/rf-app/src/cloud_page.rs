@@ -373,12 +373,34 @@ pub fn page(p: &Palette, cx: &mut App) -> Vec<AnyElement> {
                                 d.child(div().text_xs().text_color(p.text_tertiary).child(lbl))
                             }),
                     )
-                    .child(button("aero-profile-backup", p, "Respaldar", move |_, _| {
+                    .child(button("aero-profile-backup", p, "Respaldar", move |window, cx| {
                         let r = r_backup.clone();
-                        std::thread::spawn(move || match crate::profile_sync::backup_to_remote(&r) {
-                            Ok(n) => log::info!("aero profile backup: {n} files -> {r}"),
-                            Err(e) => log::warn!("aero profile backup failed: {e}"),
+                        let h = window.window_handle();
+                        let task = cx.background_executor().spawn(async move {
+                            let res = crate::profile_sync::backup_to_remote(&r);
+                            (r, res)
                         });
+                        cx.spawn(async move |cx| {
+                            let (remote_name, res) = task.await;
+                            let _ = h.update(cx, |_, window, cx| match res {
+                                Ok(n) => {
+                                    cx.refresh_windows();
+                                    crate::prompt::notice(
+                                        "Aero Profile",
+                                        format!("Perfil respaldado ({n} archivos) en «{remote_name}»."),
+                                        window,
+                                        cx,
+                                    );
+                                }
+                                Err(e) => crate::prompt::notice(
+                                    "Aero Profile",
+                                    format!("No se pudo respaldar el perfil en «{remote_name}»: {e}"),
+                                    window,
+                                    cx,
+                                ),
+                            });
+                        })
+                        .detach();
                     }))
                     .child(button("aero-profile-restore", p, "Restaurar", move |window, cx| {
                         crate::profile_sync::prompt_restore_from_remotes(all_remote_names.clone(), window, cx);

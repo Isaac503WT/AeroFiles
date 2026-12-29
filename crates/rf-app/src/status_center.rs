@@ -966,7 +966,7 @@ pub fn transfer(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, 
 /// Like [`transfer`], then `after` on the UI thread with the items that arrived at the top of
 /// `dest` (new copies, merged folders), e.g. to select them.
 pub fn transfer_then(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, after: impl FnOnce(Vec<std::path::PathBuf>, &mut App) + 'static) {
-    transfer_inner(cx, kind, sources, dest, true, Some(Box::new(after)));
+    transfer_inner(cx, kind, sources, dest, crate::undo::RecordMode::New, Some(Box::new(after)), None);
 }
 
 /// Pastes the clipboard's VIRTUAL files into `dest`: files that exist only in the program that copied them, which hands their bytes
@@ -1124,7 +1124,29 @@ pub fn still_arriving(item: &std::path::Path) -> bool {
 }
 
 pub fn transfer_ex(cx: &mut App, kind: Transfer, sources: Vec<std::path::PathBuf>, dest: std::path::PathBuf, record: bool) {
-    transfer_inner(cx, kind, sources, dest, record, None);
+    let mode = if record { crate::undo::RecordMode::New } else { crate::undo::RecordMode::None };
+    transfer_inner(cx, kind, sources, dest, mode, None, None);
+}
+
+pub fn transfer_with_record(
+    cx: &mut App,
+    kind: Transfer,
+    sources: Vec<std::path::PathBuf>,
+    dest: std::path::PathBuf,
+    record: crate::undo::RecordMode,
+) {
+    transfer_inner(cx, kind, sources, dest, record, None, None);
+}
+
+pub type CopyRedoCollector = Arc<(parking_lot::Mutex<Vec<(std::path::PathBuf, std::path::PathBuf)>>, std::sync::atomic::AtomicUsize)>;
+
+pub fn transfer_copy_redo_group(
+    cx: &mut App,
+    sources: Vec<std::path::PathBuf>,
+    dest: std::path::PathBuf,
+    collector: CopyRedoCollector,
+) {
+    transfer_inner(cx, Transfer::Copy, sources, dest, crate::undo::RecordMode::None, None, Some(collector));
 }
 
 #[allow(clippy::type_complexity)]
@@ -1133,18 +1155,19 @@ fn transfer_inner(
     kind: Transfer,
     sources: Vec<std::path::PathBuf>,
     dest: std::path::PathBuf,
-    record: bool,
+    record: crate::undo::RecordMode,
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
+    redo_collector: Option<CopyRedoCollector>,
 ) {
     // a move takes the folders away: nothing of ours may hold one under them first (issue 1236; see `delete_ex`)
     if kind == Transfer::Move {
         cx.defer(move |cx| {
             crate::workspace::release_paths(&sources, cx);
-            transfer_now(cx, kind, sources, dest, record, after);
+            transfer_now(cx, kind, sources, dest, record, after, redo_collector);
         });
         return;
     }
-    transfer_now(cx, kind, sources, dest, record, after);
+    transfer_now(cx, kind, sources, dest, record, after, redo_collector);
 }
 
 /// Entries of an archive into the folder `dest`: extracted (only those entries) with progress, then copied into place. WHY
@@ -1180,8 +1203,9 @@ fn transfer_now(
     kind: Transfer,
     sources: Vec<std::path::PathBuf>,
     dest: std::path::PathBuf,
-    record: bool,
+    record: crate::undo::RecordMode,
     after: Option<Box<dyn FnOnce(Vec<std::path::PathBuf>, &mut App)>>,
+    redo_collector: Option<CopyRedoCollector>,
 ) {
     // into a folder inside an archive: add to the archive (copy semantics; RAR/ISO refuse)
     if let Some((archive, inner)) = crate::archive_view::split(&dest) {
@@ -1303,13 +1327,23 @@ fn transfer_now(
             crate::places::note_arrivals(&tops);
         }
         *landed.lock().unwrap() = tops;
-        if record && !pairs.is_empty() {
+        if let Some(collector) = &redo_collector {
+            if !pairs.is_empty() {
+                collector.0.lock().extend(pairs.iter().cloned());
+            }
+            if collector.1.fetch_sub(1, Ordering::AcqRel) == 1 {
+                let collected = std::mem::take(&mut *collector.0.lock());
+                if !collected.is_empty() {
+                    crate::undo::push_from_redo(crate::undo::UndoOp::Transferred { kind, pairs: collected });
+                }
+            }
+        } else if record != crate::undo::RecordMode::None && !pairs.is_empty() {
             *marker.lock().unwrap() = pairs.first().map(|(_, made)| made.clone());
-            crate::undo::push(crate::undo::UndoOp::Transferred { kind, pairs });
+            crate::undo::record(record, crate::undo::UndoOp::Transferred { kind, pairs });
         }
         r
     }, Some(on_done));
-    set_extras(cx, id, Some(words), Some(open_dest), record.then_some(mark));
+    set_extras(cx, id, Some(words), Some(open_dest), (record != crate::undo::RecordMode::None).then_some(mark));
     set_names(cx, id, &listed);
 }
 
@@ -2128,6 +2162,11 @@ fn short_name(name: &str, most: usize) -> String {
 }
 
 pub fn delete_ex(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, record: bool) {
+    let mode = if record { crate::undo::RecordMode::New } else { crate::undo::RecordMode::None };
+    delete_with_record(cx, paths, permanent, mode);
+}
+
+pub fn delete_with_record(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, record: crate::undo::RecordMode) {
     // first nothing of ours may hold a folder under these (issue 1236): after the update that asked for the delete, as it updates
     // every window
     cx.defer(move |cx| {
@@ -2136,7 +2175,7 @@ pub fn delete_ex(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, 
     });
 }
 
-fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, record: bool) {
+fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, record: crate::undo::RecordMode) {
     // a pinned folder that is deleted leaves the sidebar (its question was answered before this)
     for p in &paths {
         crate::places::pins_follow(cx, p, None);
@@ -2188,13 +2227,13 @@ fn delete_now(cx: &mut App, paths: Vec<std::path::PathBuf>, permanent: bool, rec
             fileops::delete_tracked(&paths, permanent, t.clone())
         };
         let pairs = t.results.lock().unwrap().clone();
-        if record && !permanent && !pairs.is_empty() {
+        if record != crate::undo::RecordMode::None && !permanent && !pairs.is_empty() {
             *marker.lock().unwrap() = pairs.first().map(|(_, bin)| bin.clone());
-            crate::undo::push(crate::undo::UndoOp::Recycled { pairs });
+            crate::undo::record(record, crate::undo::UndoOp::Recycled { pairs });
         }
         r
     }, Some(on_done));
-    if record && !permanent {
+    if record != crate::undo::RecordMode::None && !permanent {
         set_extras(cx, id, None, None, Some(mark));
     }
     set_names(cx, id, &listed);

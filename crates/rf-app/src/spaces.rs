@@ -62,22 +62,32 @@ pub fn store_path() -> Option<PathBuf> {
     crate::settings::app_dir().map(|d| d.join("aerospaces.json"))
 }
 
+/// Strictly parse a [`SpaceStore`] from JSON text (tolerates an optional UTF-8 BOM).
+pub fn parse_strict(txt: &str) -> Result<SpaceStore, String> {
+    serde_json::from_str::<SpaceStore>(txt.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+}
+
+/// Drops the in-memory AeroSpaces cache so the next access reloads `aerospaces.json` from disk.
+pub fn invalidate_cache() {
+    if let Some(cell) = STORE.get() {
+        let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        *guard = None;
+    }
+}
+
 /// Load a [`SpaceStore`] from an explicit file path (tolerates an optional UTF-8 BOM).
 pub fn load_from(path: &Path) -> SpaceStore {
     std::fs::read_to_string(path)
         .ok()
-        .and_then(|txt| serde_json::from_str::<SpaceStore>(txt.trim_start_matches('\u{feff}')).ok())
+        .and_then(|txt| parse_strict(&txt).ok())
         .unwrap_or_default()
 }
 
-/// Persist a [`SpaceStore`] to an explicit file path.
+/// Persist a [`SpaceStore`] to an explicit file path atomically.
 pub fn save_to(path: &Path, store: &SpaceStore) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
     let json = serde_json::to_string_pretty(store)
         .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    std::fs::write(path, json)
+    crate::rules::write_atomic(path, json.as_bytes())
 }
 
 fn with_store<R>(f: impl FnOnce(&mut SpaceStore) -> R) -> R {

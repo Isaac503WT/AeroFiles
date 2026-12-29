@@ -399,6 +399,36 @@ fn dispatch_exact_move_pairs(pairs: Vec<(PathBuf, PathBuf)>, is_redo: bool, cx: 
 }
 
 /// Records a new user operation (a new operation drops whatever could be redone).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RecordMode {
+    None,
+    New,
+    FromRedo,
+}
+
+fn should_push_before_redo(op: &UndoOp) -> bool {
+    !matches!(
+        op,
+        UndoOp::Transferred { kind: Transfer::Move | Transfer::Copy, .. } | UndoOp::Recycled { .. }
+    )
+}
+
+pub fn push_from_redo(op: UndoOp) {
+    let mut s = STACK.lock();
+    s.push(op);
+    if s.len() > MAX {
+        s.remove(0);
+    }
+}
+
+pub fn record(mode: RecordMode, op: UndoOp) {
+    match mode {
+        RecordMode::None => {}
+        RecordMode::New => push(op),
+        RecordMode::FromRedo => push_from_redo(op),
+    }
+}
+
 pub fn push(op: UndoOp) {
     REDO.lock().clear();
     let mut s = STACK.lock();
@@ -610,6 +640,58 @@ mod tests {
         assert_eq!(std::fs::read(dst_dir.join("Folder (2)").join("nested").join("deep.bin")).unwrap(), b"XVOL-DIR");
         let _ = std::fs::remove_dir_all(&dir);
     }
+
+    #[test]
+    fn bug10_redo_recycle_and_copy_do_not_push_stale_paths_and_preserve_redo_stack() {
+        let _guard = super::UNDO_TEST_LOCK.lock();
+        super::clear_for_test();
+
+        let orig = PathBuf::from(r"C:\tmp\doc.txt");
+        let old_bin = PathBuf::from(r"C:\$Recycle.Bin\S-1-5-21\$ROLD.txt");
+        let new_bin = PathBuf::from(r"C:\$Recycle.Bin\S-1-5-21\$RNEW.txt");
+        let src = PathBuf::from(r"C:\src\a.txt");
+        let old_dst = PathBuf::from(r"C:\dst\a.txt");
+        let actual_dst = PathBuf::from(r"C:\dst\a (2).txt");
+
+        let recycled_op = super::UndoOp::Recycled { pairs: vec![(orig.clone(), old_bin.clone())] };
+        let copy_op = super::UndoOp::Transferred { kind: Transfer::Copy, pairs: vec![(src.clone(), old_dst.clone())] };
+        let move_op = super::UndoOp::Transferred { kind: Transfer::Move, pairs: vec![(src.clone(), old_dst.clone())] };
+
+        assert!(!super::should_push_before_redo(&recycled_op), "Recycled must not push stale $R paths before redo");
+        assert!(!super::should_push_before_redo(&copy_op), "Copy must not push stale destination paths before redo");
+        assert!(!super::should_push_before_redo(&move_op), "Move must not push stale pairs before redo");
+
+        // Seed REDO with an earlier entry that MUST survive recording from redo.
+        let earlier = super::UndoOp::Renamed {
+            from: PathBuf::from(r"C:\tmp\before.txt"),
+            to: PathBuf::from(r"C:\tmp\after.txt"),
+        };
+        super::REDO.lock().push(earlier);
+
+        // Record fresh Recycle Bin path from redo: STACK gets new_bin, REDO keeps earlier.
+        super::record(
+            super::RecordMode::FromRedo,
+            super::UndoOp::Recycled { pairs: vec![(orig.clone(), new_bin.clone())] },
+        );
+        assert_eq!(super::REDO.lock().len(), 1, "recording Recycled from redo must preserve REDO stack");
+        assert!(
+            matches!(super::STACK.lock().last(), Some(super::UndoOp::Recycled { pairs }) if pairs == &vec![(orig.clone(), new_bin.clone())]),
+            "STACK must hold fresh Recycle Bin path"
+        );
+
+        // Record fresh Copy path from redo: STACK gets actual_dst, REDO keeps earlier.
+        super::record(
+            super::RecordMode::FromRedo,
+            super::UndoOp::Transferred { kind: Transfer::Copy, pairs: vec![(src.clone(), actual_dst.clone())] },
+        );
+        assert_eq!(super::REDO.lock().len(), 1, "recording Copy from redo must preserve REDO stack");
+        assert!(
+            matches!(super::STACK.lock().last(), Some(super::UndoOp::Transferred { kind: Transfer::Copy, pairs }) if pairs == &vec![(src.clone(), actual_dst.clone())]),
+            "STACK must hold actual copied destination path"
+        );
+
+        super::clear_for_test();
+    }
 }
 
 /// Takes one folder organizer run off the undo stack (the "Geri al" button of its Status Center row
@@ -694,8 +776,9 @@ fn undo_op(op: UndoOp, cx: &mut App) {
 /// Repeats the last undone operation.
 pub fn redo(cx: &mut App) {
     let Some(op) = REDO.lock().pop() else { return };
-    // Move redo pushes only actually-moved pairs back onto STACK inside `dispatch_exact_move_pairs`.
-    if !matches!(op, UndoOp::Transferred { kind: Transfer::Move, .. }) {
+    // Move, Copy, and Recycle redo push only the freshly produced pairs back onto STACK once each
+    // operation finishes, without wiping the rest of REDO or storing stale paths.
+    if should_push_before_redo(&op) {
         STACK.lock().push(op.clone());
     }
     match op {
@@ -724,12 +807,22 @@ pub fn redo(cx: &mut App) {
                     groups.entry(parent.to_path_buf()).or_default().push(src);
                 }
             }
-            for (dir, items) in groups {
-                crate::status_center::transfer_ex(cx, Transfer::Copy, items, dir, false);
+            if groups.len() <= 1 {
+                for (dir, items) in groups {
+                    crate::status_center::transfer_with_record(cx, Transfer::Copy, items, dir, RecordMode::FromRedo);
+                }
+            } else {
+                let collector = std::sync::Arc::new((
+                    Mutex::new(Vec::<(PathBuf, PathBuf)>::new()),
+                    std::sync::atomic::AtomicUsize::new(groups.len()),
+                ));
+                for (dir, items) in groups {
+                    crate::status_center::transfer_copy_redo_group(cx, items, dir, collector.clone());
+                }
             }
         }
         UndoOp::Recycled { pairs } => {
-            crate::status_center::delete_ex(cx, pairs.into_iter().map(|(orig, _)| orig).collect(), false, false)
+            crate::status_center::delete_with_record(cx, pairs.into_iter().map(|(orig, _)| orig).collect(), false, RecordMode::FromRedo)
         }
         UndoOp::Flattened { dir, rec } => {
             let name = rf_core::history::display_name(&dir);

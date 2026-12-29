@@ -285,34 +285,140 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Create a `.zip` archive in `dest_dir` containing all staged items (via Windows built-in `tar.exe -a`).
-pub fn zip_all_to(items: &[PathBuf], dest_dir: &Path) -> Result<PathBuf, String> {
-    if items.is_empty() {
-        return Err("Aero Drop está vacío.".to_string());
+struct TempZipGuard {
+    paths: Vec<PathBuf>,
+    armed: bool,
+}
+
+impl TempZipGuard {
+    fn new(temp_zip: PathBuf) -> Self {
+        let mut part = temp_zip.clone().into_os_string();
+        part.push(".part");
+        Self {
+            paths: vec![temp_zip, PathBuf::from(part)],
+            armed: true,
+        }
     }
-    let mut target = dest_dir.join("AeroDrop.zip");
-    if target.exists() {
-        for n in 2..=999 {
-            let cand = dest_dir.join(format!("AeroDrop-{n}.zip"));
-            if !cand.exists() {
-                target = cand;
-                break;
+
+    fn track(&mut self, p: PathBuf) {
+        if !self.paths.contains(&p) {
+            self.paths.push(p);
+        }
+    }
+
+    fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for TempZipGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            for p in &self.paths {
+                let _ = std::fs::remove_file(p);
             }
         }
     }
-    let mut cmd = std::process::Command::new("tar.exe");
-    cmd.arg("-a").arg("-c").arg("-f").arg(&target);
-    for p in items {
-        if let (Some(parent), Some(name)) = (p.parent(), p.file_name()) {
-            cmd.arg("-C").arg(parent).arg(name);
+}
+
+fn make_temp_zip_path(dest_dir: &Path) -> PathBuf {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let pid = std::process::id();
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    for _ in 0..1000 {
+        let seq = SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let cand = dest_dir.join(format!(".AeroDrop.{pid}.{stamp:x}.{seq}.tmp.zip"));
+        if std::fs::symlink_metadata(&cand).is_err() {
+            return cand;
         }
     }
-    let out = cmd.output().map_err(|e| e.to_string())?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(err.trim().to_string());
+    dest_dir.join(format!(".AeroDrop.{pid}.{stamp:x}.tmp.zip"))
+}
+
+fn move_zip_without_overwrite(temp_zip: &Path, dest_dir: &Path) -> Result<PathBuf, String> {
+    for n in 1u64.. {
+        let cand = if n == 1 {
+            dest_dir.join("AeroDrop.zip")
+        } else {
+            dest_dir.join(format!("AeroDrop-{n}.zip"))
+        };
+        if std::fs::symlink_metadata(&cand).is_ok() {
+            continue;
+        }
+        #[cfg(windows)]
+        let res = rf_win::fileops::rename_no_replace(temp_zip, &cand);
+        #[cfg(not(windows))]
+        let res = std::fs::hard_link(temp_zip, &cand).and_then(|()| std::fs::remove_file(temp_zip));
+        match res {
+            Ok(()) => return Ok(cand),
+            Err(e)
+                if e.kind() == std::io::ErrorKind::AlreadyExists
+                    || matches!(e.raw_os_error(), Some(80 | 183)) =>
+            {
+                continue;
+            }
+            Err(e) => return Err(format!("No se pudo guardar {}: {e}", cand.display())),
+        }
     }
-    Ok(target)
+    Err("No se encontró un nombre libre para el archivo ZIP.".to_string())
+}
+
+/// Create a `.zip` archive in `dest_dir` containing all staged items atomically:
+/// validates target and rejects reparse points, compresses in-process via `rf_archive` to a
+/// unique temporary file, removes temp/partial artifacts on failure or cancellation, and moves
+/// into place without ever overwriting an existing `AeroDrop*.zip`.
+pub fn zip_all_to_with_cancel(
+    items: &[PathBuf],
+    dest_dir: &Path,
+    progress: &mut dyn FnMut(rf_archive::Progress),
+    cancelled: &dyn Fn() -> bool,
+) -> Result<PathBuf, String> {
+    validate_transfer_target(items, dest_dir)?;
+    for p in items {
+        let meta = std::fs::symlink_metadata(p)
+            .map_err(|e| format!("No se pudo acceder a «{}»: {e}", p.display()))?;
+        if is_reparse_meta(&meta) {
+            return Err(format!(
+                "Se rechazó el enlace simbólico o junction «{}».",
+                p.display()
+            ));
+        }
+    }
+    if cancelled() {
+        return Err("Operación cancelada.".to_string());
+    }
+    let temp_zip = make_temp_zip_path(dest_dir);
+    let mut guard = TempZipGuard::new(temp_zip.clone());
+    let stats = rf_archive::compress(
+        items,
+        &temp_zip,
+        rf_archive::Format::Zip,
+        5,
+        progress,
+        cancelled,
+    )
+    .map_err(|e| {
+        if e.downcast_ref::<rf_archive::Cancelled>().is_some() {
+            "Operación cancelada.".to_string()
+        } else {
+            e.to_string()
+        }
+    })?;
+    guard.track(stats.path.clone());
+    if cancelled() {
+        return Err("Operación cancelada.".to_string());
+    }
+    let final_path = move_zip_without_overwrite(&stats.path, dest_dir)?;
+    guard.disarm();
+    Ok(final_path)
+}
+
+/// Create a `.zip` archive in `dest_dir` containing all staged items.
+pub fn zip_all_to(items: &[PathBuf], dest_dir: &Path) -> Result<PathBuf, String> {
+    zip_all_to_with_cancel(items, dest_dir, &mut |_| {}, &|| false)
 }
 
 /// Validates that Aero Drop items can be copied/moved into `dest` before starting a transfer or showing a progress notice.
@@ -324,12 +430,26 @@ pub fn validate_transfer_target(items: &[PathBuf], dest: &Path) -> Result<(), St
         return Err("Abre una carpeta local válida.".to_string());
     }
     #[cfg(windows)]
-    rf_win::fileops::refuse_into_own_folder(items, dest).map_err(|e| e.to_string())?;
+    rf_win::fileops::refuse_into_own_folder(items, dest).map_err(|e| {
+        if let Some(n) = e.downcast_ref::<rf_win::fileops::IntoOwnFolder>() {
+            format!(
+                "La carpeta de destino es la misma carpeta origen o una subcarpeta suya ({}). No se realizó ningún cambio.",
+                n.folder.display()
+            )
+        } else {
+            e.to_string()
+        }
+    })?;
     Ok(())
 }
 
+/// Right offset for the floating Aero Drop pill so it clears any docked right preview pane or shelf.
+pub fn pill_right_inset(right_preview_width: f32, shelf_width: f32) -> f32 {
+    right_preview_width.max(0.0) + shelf_width.max(0.0) + 16.0
+}
+
 /// Floating bottom-right Aero Drop 2.0 pill + expandable item drawer.
-pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyElement> {
+pub fn overlay(p: &Palette, dest: Option<PathBuf>, right_inset: f32, _cx: &mut App) -> Option<AnyElement> {
     let (open, items) = snapshot();
     if items.is_empty() {
         return None;
@@ -435,7 +555,7 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
         div()
             .absolute()
             .bottom(px(36.0))
-            .right(px(16.0))
+            .right(px(right_inset))
             .child(
                 v_flex()
                     .items_end()
@@ -505,15 +625,51 @@ pub fn overlay(p: &Palette, dest: Option<PathBuf>, _cx: &mut App) -> Option<AnyE
                                 }))
                             })
                             .when_some(zip_dest, |d, target| {
-                                d.child(action_btn("aero-drop-pill-zip", "ZIP", false).on_click(move |_, _, cx| {
+                                d.child(action_btn("aero-drop-pill-zip", "ZIP", false).on_click(move |_, window, cx| {
                                     let list = zip_items.clone();
                                     let dst = target.clone();
-                                    std::thread::spawn(move || match zip_all_to(&list, &dst) {
-                                        Ok(p) => log::info!("aero drop zip created: {}", p.display()),
-                                        Err(e) => log::warn!("aero drop zip failed: {e}"),
+                                    if let Err(msg) = validate_transfer_target(&list, &dst) {
+                                        crate::prompt::notice("Aero Drop", msg, window, cx);
+                                        return;
+                                    }
+                                    let title = format!("Aero Drop: creando ZIP ({})", list.len());
+                                    let dst_err = dst.clone();
+                                    let on_done: crate::status_center::OnDone = Box::new(move |ok, cx| {
+                                        if ok {
+                                            clear();
+                                        }
+                                        cx.refresh_windows();
                                     });
-                                    clear();
-                                    cx.refresh_windows();
+                                    let id = crate::status_center::start_with_id(
+                                        cx,
+                                        title,
+                                        move |t| {
+                                            let cancel = t.cancel.clone();
+                                            let mut prog = crate::status_center::archive_progress_pub(&t);
+                                            let res = zip_all_to_with_cancel(
+                                                &list,
+                                                &dst,
+                                                &mut prog,
+                                                &|| cancel.load(std::sync::atomic::Ordering::Relaxed),
+                                            );
+                                            match res {
+                                                Ok(p) => {
+                                                    log::info!("aero drop zip created: {}", p.display());
+                                                    Ok(true)
+                                                }
+                                                Err(e) if cancel.load(std::sync::atomic::Ordering::Relaxed) => {
+                                                    log::info!("aero drop zip cancelled: {e}");
+                                                    Ok(false)
+                                                }
+                                                Err(e) => {
+                                                    log::warn!("aero drop zip failed: {e}");
+                                                    Err(anyhow::anyhow!("{e}"))
+                                                }
+                                            }
+                                        },
+                                        Some(on_done),
+                                    );
+                                    crate::status_center::set_extras(cx, id, None, Some(dst_err), None);
                                 }))
                             })
                             .when_some(first_remote, |d, remote| {
@@ -676,5 +832,151 @@ mod tests {
         assert!(super::validate_transfer_target(std::slice::from_ref(&src), &sub).is_err());
         assert!(super::validate_transfer_target(&[], &other).is_err());
         assert!(super::validate_transfer_target(std::slice::from_ref(&src), &other).is_ok());
+    }
+
+    #[test]
+    fn bug06_zip_handles_dash_prefixed_filename_without_flag_injection() {
+        use std::io::Read;
+        let tmp = TempDir::new("bug06-dash");
+        let src = tmp.0.join("src");
+        let dst = tmp.0.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let dash = src.join("--version");
+        std::fs::write(&dash, b"dash-content").unwrap();
+
+        let zip_path = super::zip_all_to(&[dash], &dst).expect("zip --version should succeed");
+        let file = std::fs::File::open(&zip_path).expect("open created zip");
+        let mut archive = rf_archive::ZipArchive::new(file).expect("valid zip archive");
+        assert_eq!(archive.len(), 1);
+        let mut entry = archive.by_index(0).unwrap();
+        assert_eq!(entry.name().unwrap().as_ref(), "--version");
+        let mut body = String::new();
+        entry.read_to_string(&mut body).unwrap();
+        assert_eq!(body, "dash-content");
+    }
+
+    #[test]
+    fn bug06_zip_refuses_folder_into_itself_and_rejects_reparse_points() {
+        let tmp = TempDir::new("bug06-self-link");
+        let src = tmp.0.join("folder");
+        let sub = src.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+        std::fs::write(src.join("a.txt"), b"hello").unwrap();
+
+        assert!(super::zip_all_to(std::slice::from_ref(&src), &src).is_err(), "cannot zip folder into itself");
+        assert!(super::zip_all_to(std::slice::from_ref(&src), &sub).is_err(), "cannot zip folder into its subfolder");
+        assert_eq!(std::fs::read_dir(&sub).unwrap().count(), 0, "no zip/part leftover in sub");
+
+        #[cfg(windows)]
+        {
+            let target_dir = tmp.0.join("real_target");
+            let dst = tmp.0.join("dst");
+            let junction = tmp.0.join("junc");
+            std::fs::create_dir_all(&target_dir).unwrap();
+            std::fs::create_dir_all(&dst).unwrap();
+            std::fs::write(target_dir.join("secret.txt"), b"no").unwrap();
+            let status = std::process::Command::new("cmd")
+                .args(["/c", "mklink", "/J"])
+                .arg(&junction)
+                .arg(&target_dir)
+                .status()
+                .expect("create junction");
+            assert!(status.success());
+            let res = super::zip_all_to(std::slice::from_ref(&junction), &dst);
+            let _ = std::fs::remove_dir(&junction);
+            assert!(res.is_err(), "zip must refuse top-level junction/reparse point");
+            assert_eq!(std::fs::read_dir(&dst).unwrap().count(), 0, "no zip/part leftover after junction refusal");
+        }
+    }
+
+    #[test]
+    fn bug06_zip_disambiguates_duplicate_basenames_from_different_folders() {
+        use std::io::Read;
+        let tmp = TempDir::new("bug06-dup");
+        let a = tmp.0.join("A");
+        let b = tmp.0.join("B");
+        let dst = tmp.0.join("dst");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let fa = a.join("doc.txt");
+        let fb = b.join("doc.txt");
+        std::fs::write(&fa, b"from A").unwrap();
+        std::fs::write(&fb, b"from B").unwrap();
+
+        let zip_path = super::zip_all_to(&[fa, fb], &dst).expect("zip duplicate basenames");
+        let file = std::fs::File::open(&zip_path).expect("open created zip");
+        let mut archive = rf_archive::ZipArchive::new(file).expect("valid zip archive");
+        let mut contents = Vec::new();
+        let mut names = std::collections::HashSet::new();
+        for i in 0..archive.len() {
+            let mut e = archive.by_index(i).unwrap();
+            let ename = e.name().unwrap().into_owned();
+            assert!(names.insert(ename.clone()), "duplicate entry name in zip: {ename}");
+            let mut s = String::new();
+            e.read_to_string(&mut s).unwrap();
+            contents.push(s);
+        }
+        contents.sort();
+        assert_eq!(contents, vec!["from A".to_string(), "from B".to_string()]);
+    }
+
+    #[test]
+    fn bug06_zip_uses_temp_moves_without_overwrite_and_leaves_no_partial_on_cancel() {
+        let tmp = TempDir::new("bug06-atomic");
+        let src = tmp.0.join("src");
+        let dst = tmp.0.join("dst");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&dst).unwrap();
+        let f = src.join("data.txt");
+        std::fs::write(&f, b"hello").unwrap();
+
+        // Pre-existing AeroDrop.zip must never be overwritten.
+        let existing = dst.join("AeroDrop.zip");
+        std::fs::write(&existing, b"ORIGINAL").unwrap();
+
+        // Cancelled run must fail and leave ZERO .part / .tmp / new .zip files behind.
+        let res = super::zip_all_to_with_cancel(std::slice::from_ref(&f), &dst, &mut |_| {}, &|| true);
+        assert!(res.is_err(), "cancelled zip must return Err");
+        let entries: Vec<_> = std::fs::read_dir(&dst)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(entries, vec!["AeroDrop.zip".to_string()], "cancel must leave no extra/partial files: {entries:?}");
+        assert_eq!(std::fs::read(&existing).unwrap(), b"ORIGINAL");
+
+        // Non-cancelled run writes to AeroDrop-2.zip leaving ORIGINAL intact.
+        let created = super::zip_all_to_with_cancel(std::slice::from_ref(&f), &dst, &mut |_| {}, &|| false)
+            .expect("second zip should succeed without overwrite");
+        assert_eq!(created.file_name().and_then(|n| n.to_str()), Some("AeroDrop-2.zip"));
+        assert_eq!(std::fs::read(&existing).unwrap(), b"ORIGINAL");
+        assert!(created.is_file());
+    }
+
+    #[test]
+    fn bug13_drop_tray_right_inset_clears_preview_pane() {
+        assert_eq!(super::pill_right_inset(0.0, 0.0), 16.0);
+        assert_eq!(super::pill_right_inset(320.0, 0.0), 336.0);
+        assert_eq!(super::pill_right_inset(320.0, 180.0), 516.0);
+        assert_eq!(super::pill_right_inset(0.0, 180.0), 196.0);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn bug06_validate_transfer_target_into_own_folder_message_is_spanish() {
+        let tmp = TempDir::new("bug06-es-msg");
+        let src = tmp.0.join("folder");
+        let sub = src.join("sub");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        for dest in [&src, &sub] {
+            let err = super::validate_transfer_target(std::slice::from_ref(&src), dest)
+                .expect_err("debe rechazar copiar/mover dentro de sí misma o una subcarpeta");
+            assert!(err.contains("subcarpeta"), "mensaje esperado en español, recibido: {err}");
+            assert!(err.contains("No se realizó ningún cambio"), "mensaje esperado en español, recibido: {err}");
+            assert!(!err.contains("The destination folder"), "no debe quedar en inglés: {err}");
+            assert!(!err.contains("Nothing was changed"), "no debe quedar en inglés: {err}");
+        }
     }
 }

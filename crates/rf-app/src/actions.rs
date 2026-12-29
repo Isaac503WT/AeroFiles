@@ -11,6 +11,7 @@ gpui_kit::actions!(
         FocusPrevPane,
         DialogNext,
         DialogPrev,
+        TerminalClear,
         GoUp,
         GoHome,
         Refresh,
@@ -182,6 +183,8 @@ pub const TREE_CTX: &str = "FolderTree";
 /// The question dialog's key context: Tab and Shift+Tab move between its buttons there (bound here for the same reason as the
 /// tree's Tab: the root's Tab binding would take the key first).
 pub const DIALOG_CTX: &str = "Dialog";
+/// The integrated ConPTY terminal drawer: Ctrl+L clears the terminal buffer instead of focusing the window's address bar.
+pub const TERMINAL_CTX: &str = "TerminalPane";
 /// The Open / Save window's name box: Tab and Shift+Tab there (for the same reason).
 pub const PICK_NAME_CTX: &str = "PickName";
 
@@ -474,6 +477,9 @@ fn bind(cx: &mut App) {
         KeyBinding::new("ctrl-`", ToggleTerminal, None),
         KeyBinding::new("ctrl-alt-t", ToggleTerminal, None),
         KeyBinding::new("ctrl-alt-f", OpenDeepSearch, None),
+        // Registered after `FocusAddress` (None context) so GPUI's reverse-order Keymap lookup
+        // matches `TerminalClear` first when focus is inside the integrated terminal drawer.
+        KeyBinding::new("ctrl-l", TerminalClear, Some(TERMINAL_CTX)),
     ]);
     bind_layout_shifted(cx);
 }
@@ -530,9 +536,9 @@ fn bind_layout_shifted(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     // (not `super::*`: gpui's `test` macro would take the place of `#[test]`)
-    use super::{BackspaceDecision, DuplicateItems, FOLDER_CTX, NewTab, ParentBackspace, ZoomIn, parent_backspace_target, short_name, types_text, without_customized};
+    use super::{BackspaceDecision, DuplicateItems, FOLDER_CTX, FocusAddress, NewTab, ParentBackspace, TERMINAL_CTX, TerminalClear, ZoomIn, parent_backspace_target, short_name, types_text, without_customized};
     use rf_core::Location;
-    use gpui_kit::{KeyBinding, Keystroke, OperatingSystem};
+    use gpui_kit::{Action, KeyBinding, KeyContext, Keymap, Keystroke, OperatingSystem};
 
     fn key(keys: &str) -> Keystroke {
         Keystroke::parse_with_os(keys, OperatingSystem::Windows).unwrap()
@@ -649,5 +655,28 @@ mod tests {
         for keys in ["ctrl-f", "alt-f", "ctrl-shift-n", "win-e", "ctrl--", "f2", "f12", "delete", "enter", "shift-f10", "ctrl-k ctrl-f", "g g", ""] {
             assert!(!types_text(keys), "{keys}");
         }
+    }
+
+    #[test]
+    fn terminal_ctrl_l_takes_precedence_over_global_focus_address() {
+        let mut map = Keymap::new(vec![
+            KeyBinding::new("ctrl-l", FocusAddress, None),
+            KeyBinding::new("ctrl-l", TerminalClear, Some(TERMINAL_CTX)),
+        ]);
+        let ks = Keystroke::parse("ctrl-l").unwrap();
+        let mut term_ctx = KeyContext::new_with_defaults(OperatingSystem::Windows);
+        term_ctx.add(TERMINAL_CTX);
+        let (in_term, _) = map.bindings_for_input(&[ks.clone()], &[term_ctx]);
+        assert_eq!(in_term[0].action().name(), TerminalClear.name());
+
+        let folder_ctx = KeyContext::new_with_defaults(OperatingSystem::Windows);
+        let (outside, _) = map.bindings_for_input(&[ks], &[folder_ctx]);
+        assert_eq!(outside[0].action().name(), FocusAddress.name());
+        // Verify source order keeps TerminalClear after FocusAddress:
+        let src = include_str!("actions.rs");
+        let focus_pos = src.find("KeyBinding::new(\"ctrl-l\", FocusAddress, None)").unwrap();
+        let term_pos = src.find("KeyBinding::new(\"ctrl-l\", TerminalClear, Some(TERMINAL_CTX))").unwrap();
+        assert!(term_pos > focus_pos, "TerminalClear must be bound after FocusAddress");
+        let _ = &mut map;
     }
 }

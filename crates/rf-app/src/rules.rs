@@ -94,6 +94,11 @@ fn cache() -> &'static RwLock<Option<(PathBuf, Arc<RuleStore>)>> {
     CACHE.get_or_init(|| RwLock::new(None))
 }
 
+/// Strictly parse a [`RuleStore`] from JSON text (tolerates an optional UTF-8 BOM).
+pub fn parse_strict(txt: &str) -> Result<RuleStore, String> {
+    serde_json::from_str::<RuleStore>(txt.trim_start_matches('\u{feff}')).map_err(|e| e.to_string())
+}
+
 /// Drops the in-memory cache (used when `aerorules.json` changes externally on disk).
 pub fn invalidate_cache() {
     if let Ok(mut guard) = cache().write() {

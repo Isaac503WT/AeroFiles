@@ -7,9 +7,28 @@ fn main() {
 }
 
 #[cfg(windows)]
+fn aerofiles_version() -> String {
+    let manifest_dir = std::path::PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let installer = manifest_dir.join("../rf-app/src/installer.rs");
+    if installer.exists() {
+        println!("cargo:rerun-if-changed={}", installer.display());
+        if let Ok(src) = std::fs::read_to_string(&installer) {
+            const MARKER: &str = "pub const AEROFILES_VERSION: &str = \"";
+            if let Some(pos) = src.find(MARKER) {
+                let rest = &src[pos + MARKER.len()..];
+                if let Some(end) = rest.find('"') {
+                    return rest[..end].to_string();
+                }
+            }
+        }
+    }
+    std::env::var("CARGO_PKG_VERSION").unwrap()
+}
+
+#[cfg(windows)]
 fn resources() {
     let out = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    let ver = std::env::var("CARGO_PKG_VERSION").unwrap();
+    let ver = aerofiles_version();
     let n: Vec<u32> = ver.split(['.', '-', '+']).take(3).map(|p| p.parse().unwrap_or(0)).collect();
     let commas = format!("{},{},{},0", n.first().unwrap_or(&0), n.get(1).unwrap_or(&0), n.get(2).unwrap_or(&0));
     let icon = std::path::Path::new(&std::env::var("CARGO_MANIFEST_DIR").unwrap()).join("../rf-app/assets/rustyfiles.ico");
