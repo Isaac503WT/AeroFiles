@@ -733,6 +733,12 @@ mod tests {
             let p = std::env::temp_dir().join(format!("aerofiles-dnd-{tag}-{}-{n}", std::process::id()));
             let _ = std::fs::remove_dir_all(&p);
             std::fs::create_dir_all(&p).unwrap();
+            let p = std::fs::canonicalize(&p)
+                .map(|c| {
+                    let s = c.to_string_lossy();
+                    PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+                })
+                .unwrap_or(p);
             Self(p)
         }
     }

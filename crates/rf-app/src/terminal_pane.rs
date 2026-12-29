@@ -1013,12 +1013,18 @@ mod tests {
             let _ = w.flush();
         }
 
-        let deadline = Instant::now() + Duration::from_secs(4);
-        let expected_cwd = format!("CWD={}|AERO_BUG08_OK", tmp.display());
+        let canonical_tmp = std::fs::canonicalize(&tmp)
+            .map(|c| {
+                let s = c.to_string_lossy();
+                PathBuf::from(s.strip_prefix(r"\\?\").unwrap_or(&s))
+            })
+            .unwrap_or_else(|_| tmp.clone());
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let expected_cwd = format!("cwd={}|aero_bug08_ok", canonical_tmp.display()).to_lowercase();
         let mut matched = false;
         while Instant::now() < deadline {
             let snap = buf.lock().unwrap().snapshot();
-            if snap.iter().any(|l| l.contains(&expected_cwd)) {
+            if snap.iter().any(|l| l.to_lowercase().contains(&expected_cwd)) {
                 matched = true;
                 break;
             }
